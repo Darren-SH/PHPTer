@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace PHPTer\SsoHub\Vault;
 
 use InvalidArgumentException;
+use PHPTer\SsoHub\Db\Database;
 use PHPTer\SsoHub\Support\Clock;
 use PHPTer\SsoHub\Support\Tokens;
 use PDO;
@@ -74,24 +75,34 @@ final class VaultStore
     public function save(string $userId, ?string $id, string $iv, string $ct): array
     {
         $this->assertCipher($iv, $ct);
-        if ($this->check($userId) === null) {
-            throw new InvalidArgumentException('Set up the vault with your tag first.');
-        }
         $now = $this->clock->nowMs();
 
-        if ($id === null) {
-            $id = Tokens::random(16);
-            $this->pdo->prepare(
-                'INSERT INTO vault_entries (id, user_id, iv, ct, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
-            )->execute([$id, $userId, $iv, $ct, $now, $now]);
+        // The vault_meta lock keeps a concurrent writer from committing between the check and this write.
+        $this->pdo->beginTransaction();
+        try {
+            if (!$this->lockVaultMeta($userId)) {
+                throw new InvalidArgumentException('Set up the vault with your tag first.');
+            }
 
-            return ['id' => $id, 'iv' => $iv, 'ct' => $ct];
-        }
+            if ($id === null) {
+                $id = Tokens::random(16);
+                $this->pdo->prepare(
+                    'INSERT INTO vault_entries (id, user_id, iv, ct, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+                )->execute([$id, $userId, $iv, $ct, $now, $now]);
+            } else {
+                $update = $this->pdo->prepare('UPDATE vault_entries SET iv = ?, ct = ?, updated_at = ? WHERE id = ? AND user_id = ?');
+                $update->execute([$iv, $ct, $now, $id, $userId]);
+                if ($update->rowCount() !== 1) {
+                    throw new InvalidArgumentException('That entry does not exist.');
+                }
+            }
 
-        $update = $this->pdo->prepare('UPDATE vault_entries SET iv = ?, ct = ?, updated_at = ? WHERE id = ? AND user_id = ?');
-        $update->execute([$iv, $ct, $now, $id, $userId]);
-        if ($update->rowCount() !== 1) {
-            throw new InvalidArgumentException('That entry does not exist.');
+            $this->pdo->commit();
+        } catch (\Throwable $e) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
         }
 
         return ['id' => $id, 'iv' => $iv, 'ct' => $ct];
@@ -104,6 +115,20 @@ final class VaultStore
         if ($stmt->rowCount() !== 1) {
             throw new InvalidArgumentException('That entry does not exist.');
         }
+    }
+
+    /**
+     * Locks the user's vault_meta row for the open transaction. MySQL takes a row lock (FOR UPDATE). SQLite has no
+     * row locks, so the same SELECT runs without it and the database's write lock covers it.
+     * Returns false when the vault is not set up.
+     */
+    private function lockVaultMeta(string $userId): bool
+    {
+        $lock = Database::dialect($this->pdo) === 'mysql' ? ' FOR UPDATE' : '';
+        $stmt = $this->pdo->prepare('SELECT user_id FROM vault_meta WHERE user_id = ?' . $lock);
+        $stmt->execute([$userId]);
+
+        return $stmt->fetchColumn() !== false;
     }
 
     /** AES-GCM with a 12-byte IV, base64url. Limits keep a single entry well under the request body limit. */

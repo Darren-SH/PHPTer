@@ -15,18 +15,49 @@ use Throwable;
  * Each applied file is recorded in schema_migrations(name, applied_at, checksum), where checksum is the sha256 of
  * the file when it was applied. Applied files are never edited: a run refuses when a recorded file has changed.
  * Rows written before the checksum column existed get their checksum from the file as it is at upgrade time.
+ * A row with a NULL checksum is an unknown adopted row and is accepted without a checksum comparison.
+ *
+ * Legacy adoption: the live hub records the pre-release chain (LEGACY_CHAIN, files now gone) and has never recorded
+ * 0001_baseline.sql. When all 13 legacy rows are present and 0001_baseline.sql is not, the baseline is recorded as
+ * applied without being run. A partial legacy set is refused and nothing is changed.
  *
  * Concurrency: two runs (web and cron, say) must not apply the same file. The record is checked again inside the lock.
  *  - SQLite: each file runs in BEGIN IMMEDIATE ... COMMIT, which takes the write lock. Any error rolls it back.
  *  - MySQL: GET_LOCK is held for the whole run and released in finally. MySQL DDL commits implicitly, so there is no
  *    transaction to roll back: a file that fails part-way can leave its earlier statements applied, and no record is
  *    written for it. Each file is run with one exec() call, as before.
+ *
+ * @phpstan-type Entry array{name: string, state: string, checksum: ?string, note: string}
  */
 final class Migrator
 {
     private const TABLE = 'schema_migrations';
+    private const BASELINE = '0001_baseline.sql';
     private const MYSQL_LOCK = 'phpter_schema_migrations';
     private const LOCK_TIMEOUT_SECONDS = 30;
+
+    /**
+     * Names of the pre-release chain that the live hub's databases record. Those files are gone. They are the old
+     * chain adopted by the live hub: a database holding all of them, and no 0001_baseline.sql, is adopted.
+     */
+    public const LEGACY_CHAIN = [
+        '0001_init.sql',
+        '0002_rate_limits.sql',
+        '0003_qr_check_code.sql',
+        '0004_registration_invites.sql',
+        '0005_hub_login.sql',
+        '0006_admins.sql',
+        '0007_vault.sql',
+        '0008_proxy_taps.sql',
+        '0009_user_websites.sql',
+        '0010_site_home.sql',
+        '0011_backfill_site_links.sql',
+        '0012_sign_in_expectations.sql',
+        '0013_home_url.sql',
+    ];
+
+    /** Baseline names adopted by this run, in order. Empty until migrate() runs. */
+    private array $adopted = [];
 
     public function __construct(
         private readonly PDO $pdo,
@@ -34,13 +65,18 @@ final class Migrator
     ) {
     }
 
-    /** @return list<string> names of migrations applied by this call */
+    /** @return list<string> names of migrations applied by this call (adoption is reported by adoptedByLastRun()) */
     public function migrate(): array
     {
         $dir = $this->dialectDir();
+        $this->adopted = [];
 
         return $this->serialized(function () use ($dir): array {
+            // Refuses a partial legacy set before anything is written.
+            $this->adoptionNeeded($this->recordedChecksums());
+
             $this->transaction(fn () => $this->ensureSchema());
+            $this->transaction(fn () => $this->adoptLegacy($dir));
             $this->transaction(fn () => $this->backfillChecksums($dir));
 
             $states = $this->status();
@@ -71,31 +107,109 @@ final class Migrator
         });
     }
 
+    /** @return list<string> names adopted (recorded as applied without running) by the last migrate() call */
+    public function adoptedByLastRun(): array
+    {
+        return $this->adopted;
+    }
+
+    /**
+     * Read-only. True when migrate() would adopt 0001_baseline.sql from the legacy chain. Throws on a partial legacy set.
+     */
+    public function legacyAdoptionPending(): bool
+    {
+        return $this->adoptionNeeded($this->recordedChecksums());
+    }
+
     /**
      * Read-only. Each migration file with its state: applied, pending (not yet recorded) or changed (the file no longer
-     * matches its recorded checksum). Never creates or alters the table, so it is safe for --dry-run and status.
+     * matches its recorded checksum). Legacy rows are listed as applied. Never creates or alters the table, so it is
+     * safe for --dry-run and status. Throws on a partial legacy set.
      *
-     * @return list<array{name: string, state: string, checksum: string}>
+     * @return list<Entry>
      */
     public function status(): array
     {
         $dir = $this->dialectDir();
         $recorded = $this->recordedChecksums();
+        $adopting = $this->adoptionNeeded($recorded);
+        $legacyRows = array_values(array_intersect(self::LEGACY_CHAIN, array_keys($recorded)));
+        $baselineAdopted = $adopting || $legacyRows !== [];
 
+        $files = $this->files($dir);
         $out = [];
-        foreach ($this->files($dir) as $name => $path) {
+        foreach ($files as $name => $path) {
             $checksum = $this->checksumOf($path, $name);
-            if (!array_key_exists($name, $recorded)) {
+            $note = '';
+            if ($name === self::BASELINE && $baselineAdopted) {
+                $state = 'applied';
+                $note = 'adopted, not run';
+            } elseif (!array_key_exists($name, $recorded)) {
                 $state = 'pending';
             } elseif ($recorded[$name] === null || $recorded[$name] === $checksum) {
+                // NULL: a row from before checksums, accepted as unknown by design.
                 $state = 'applied';
             } else {
                 $state = 'changed';
             }
-            $out[] = ['name' => $name, 'state' => $state, 'checksum' => $checksum];
+            $out[] = ['name' => $name, 'state' => $state, 'checksum' => $checksum, 'note' => $note];
         }
 
+        foreach ($legacyRows as $name) {
+            if (!array_key_exists($name, $files)) {
+                $out[] = ['name' => $name, 'state' => 'applied', 'checksum' => null, 'note' => 'legacy, adopted'];
+            }
+        }
+
+        usort($out, fn (array $a, array $b) => strcmp($a['name'], $b['name']));
+
         return $out;
+    }
+
+    /**
+     * True when the legacy chain is complete and the baseline is not recorded. Throws when only part of the legacy
+     * chain is recorded, because such a database is not one the hub produced.
+     *
+     * @param array<string, ?string> $recorded
+     */
+    private function adoptionNeeded(array $recorded): bool
+    {
+        if (array_key_exists(self::BASELINE, $recorded)) {
+            return false;
+        }
+
+        $missing = array_values(array_diff(self::LEGACY_CHAIN, array_keys($recorded)));
+        if (count($missing) === count(self::LEGACY_CHAIN)) {
+            return false;
+        }
+        if ($missing !== []) {
+            throw new RuntimeException(sprintf(
+                'Refusing to run: schema_migrations has %d of %d legacy rows and no %s. Only a complete legacy chain '
+                . 'can be adopted; %d legacy row(s) are missing. Nothing was changed.',
+                count(self::LEGACY_CHAIN) - count($missing),
+                count(self::LEGACY_CHAIN),
+                self::BASELINE,
+                count($missing),
+            ));
+        }
+
+        return true;
+    }
+
+    /**
+     * Records the baseline as applied, without running it, when the legacy chain is complete. Runs inside the write
+     * transaction; the condition is checked again there, so a concurrent run cannot adopt twice.
+     */
+    private function adoptLegacy(string $dir): void
+    {
+        if (!$this->adoptionNeeded($this->recordedChecksums())) {
+            return;
+        }
+
+        $name = self::BASELINE;
+        $insert = $this->pdo->prepare('INSERT INTO ' . self::TABLE . ' (name, applied_at, checksum) VALUES (?, ?, ?)');
+        $insert->execute([$name, (int) round(microtime(true) * 1000), $this->checksumOf($dir . '/' . $name, $name)]);
+        $this->adopted[] = $name;
     }
 
     /** Creates schema_migrations, or adds the checksum column to a table created before checksums existed. */
