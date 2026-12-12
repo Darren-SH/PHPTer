@@ -40,10 +40,13 @@ try {
         $states = $migrator->status();
         echo "Database: {$target}\n";
         foreach ($states as $m) {
-            printf("%-8s %s\n", $m['state'], $m['name']);
+            printf("%-8s %s%s\n", $m['state'], $m['name'], $m['note'] !== '' ? "  ({$m['note']})" : '');
         }
         if ($command === 'status') {
             exit(0);
+        }
+        if ($migrator->legacyAdoptionPending()) {
+            echo "Dry run, would adopt (recorded as applied, not run): 0001_baseline.sql from the legacy chain.\n";
         }
         $pending = array_column(array_filter($states, fn (array $m) => $m['state'] === 'pending'), 'name');
         $changed = array_column(array_filter($states, fn (array $m) => $m['state'] === 'changed'), 'name');
@@ -56,6 +59,10 @@ try {
     }
 
     $applied = $migrator->migrate();
+    $adopted = $migrator->adoptedByLastRun();
+    if ($adopted !== []) {
+        echo 'Adopted (recorded as applied, not run): ' . implode(', ', $adopted) . "\n";
+    }
     echo $applied === [] ? "No new migrations.\n" : 'Applied: ' . implode(', ', $applied) . "\n";
 } catch (Throwable $e) {
     fwrite(STDERR, 'migrate: ' . $e->getMessage() . "\n");
