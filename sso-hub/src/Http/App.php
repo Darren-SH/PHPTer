@@ -1,0 +1,297 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PHPTer\SsoHub\Http;
+
+use GraphQL\GraphQL;
+use PHPTer\SsoHub\Auth\RateLimiter;
+use PHPTer\SsoHub\Backup\BackupService;
+use PHPTer\SsoHub\Support\AppError;
+use PHPTer\SsoHub\Auth\SiteAuth;
+use PHPTer\SsoHub\Auth\SessionService;
+use PHPTer\SsoHub\Auth\SignOutReturn;
+use PHPTer\SsoHub\Auth\TagUrl;
+use PHPTer\SsoHub\Auth\TagVerifier;
+use GraphQL\Validator\DocumentValidator;
+use GraphQL\Validator\Rules\DisableIntrospection;
+use GraphQL\Validator\Rules\QueryDepth;
+use PHPTer\SsoHub\Config;
+use PHPTer\SsoHub\Flow\LoginService;
+use PHPTer\SsoHub\Flow\ProxyTapFlow;
+use PHPTer\SsoHub\Flow\QrFlow;
+use PHPTer\SsoHub\Flow\RegistrationFlow;
+use PHPTer\SsoHub\Flow\SiteFlow;
+use PHPTer\SsoHub\Graphql\RequestContext;
+use PHPTer\SsoHub\Graphql\Schema;
+use PHPTer\SsoHub\Support\Clock;
+use PDO;
+use Psr\Http\Message\ResponseInterface as Response;
+use Psr\Http\Message\ServerRequestInterface as Request;
+use Slim\App as SlimApp;
+use Slim\Factory\AppFactory;
+use Slim\Psr7\Response as Psr7Response;
+use Slim\Psr7\Stream;
+
+/**
+ * HTTP routes for the hub: the GraphQL endpoint, the Angular app (/login, /t/:fmt) and its static files.
+ */
+final class App
+{
+    public const CSRF_HEADER = 'x-phpter-csrf';
+    private const MAX_BODY_BYTES = 65536;
+
+    private const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        . "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+
+    private const MIME = [
+        'html' => 'text/html; charset=utf-8',
+        'js' => 'text/javascript; charset=utf-8',
+        'mjs' => 'text/javascript; charset=utf-8',
+        'css' => 'text/css; charset=utf-8',
+        'json' => 'application/json',
+        'svg' => 'image/svg+xml',
+        'png' => 'image/png',
+        'ico' => 'image/x-icon',
+        'woff2' => 'font/woff2',
+        'txt' => 'text/plain; charset=utf-8',
+        'map' => 'application/json',
+    ];
+
+    public static function build(Config $config, PDO $pdo, Clock $clock): SlimApp
+    {
+        $tagUrl = new TagUrl($config->hubOrigin);
+        $verifier = new TagVerifier($pdo, $config->peppers);
+        $limiter = new RateLimiter($pdo, $clock);
+        $sessions = new SessionService($pdo, $clock, $config->sessionHours);
+        $login = new LoginService($pdo, $verifier, $sessions, $limiter, $clock);
+        $sites = new SiteFlow($pdo, $clock, $config->hubOrigin, $config->loginRequestMinutes);
+        $siteAuth = new SiteAuth($pdo);
+        $qr = new QrFlow($pdo, $clock, $config->hubOrigin, $config->qrRequestMinutes);
+        $registration = new RegistrationFlow($pdo, $clock, $config->hubOrigin, $verifier, $config->peppers, $limiter);
+        // Limits on every query (design §7): depth 8, and no introspection unless GRAPHQL_INTROSPECTION=1.
+        $disableIntrospection = new DisableIntrospection(DisableIntrospection::ENABLED);
+        DocumentValidator::addRule(new QueryDepth(8));
+        DocumentValidator::addRule($disableIntrospection);
+        $disableIntrospection->setEnabled($config->introspection ? 0 : DisableIntrospection::ENABLED);
+        $proxy = new ProxyTapFlow($pdo, $clock, $login, $limiter);
+        $schema = (new Schema($pdo, $sessions, $login, $tagUrl, $clock, $sites, $qr, $limiter, $registration, $proxy))->build();
+
+        $cookieName = $config->secureCookies ? '__Host-' . $config->cookieName : $config->cookieName;
+        // The "waiting for a tag" cookie (SignInExpectation): short-lived, same host, same rules as the session cookie.
+        $expectCookie = ($config->secureCookies ? '__Host-' : '') . 'phpter_expect';
+        $expectMaxAge = (int) (\PHPTer\SsoHub\Flow\SignInExpectation::LIFETIME_MS / 1000);
+        $maxAge = $config->sessionHours * 3600;
+
+        $app = AppFactory::create();
+        if ($config->basePath() !== '') {
+            $app->setBasePath($config->basePath());
+        }
+        $app->addRoutingMiddleware();
+        $app->addErrorMiddleware(false, false, false);
+
+        $app->post('/graphql', function (Request $request) use ($config, $schema, $siteAuth, $cookieName, $maxAge, $expectCookie, $expectMaxAge) {
+            $origin = $request->getHeaderLine('Origin');
+            if ($origin !== '' && $origin !== $config->origin()) {
+                return self::json(new Psr7Response(), ['error' => 'forbidden origin'], 403);
+            }
+            if ($request->getHeaderLine(self::CSRF_HEADER) !== '1') {
+                return self::json(new Psr7Response(), ['error' => 'missing CSRF header'], 403);
+            }
+
+            $raw = (string) $request->getBody();
+            if (strlen($raw) > self::MAX_BODY_BYTES) {
+                return self::json(new Psr7Response(), ['error' => 'body too large'], 413);
+            }
+            $body = json_decode($raw, true);
+            if (!is_array($body) || !is_string($body['query'] ?? null)) {
+                return self::json(new Psr7Response(), ['error' => 'expected a GraphQL request'], 400);
+            }
+
+            $serverParams = $request->getServerParams();
+            $ctx = new RequestContext(
+                (string) ($serverParams['REMOTE_ADDR'] ?? 'unknown'),
+                $request->getCookieParams()[$cookieName] ?? null,
+            );
+
+            $ctx->websiteId = $siteAuth->authenticate($request->getHeaderLine('Authorization'));
+            $ctx->expectationToken = $request->getCookieParams()[$expectCookie] ?? null;
+
+            $variables = is_array($body['variables'] ?? null) ? $body['variables'] : null;
+            $operationName = is_string($body['operationName'] ?? null) ? $body['operationName'] : null;
+            $result = GraphQL::executeQuery($schema, $body['query'], null, $ctx, $variables, $operationName)->toArray();
+
+            $response = self::json(new Psr7Response(), $result, 200)->withHeader('Cache-Control', 'no-store');
+            if ($ctx->issuedSessionToken !== null) {
+                $response = $response->withAddedHeader(
+                    'Set-Cookie',
+                    self::cookie($cookieName, $ctx->issuedSessionToken, $maxAge, $config->secureCookies)
+                );
+            }
+            if ($ctx->issuedExpectation !== null) {
+                $response = $response->withAddedHeader('Set-Cookie', self::cookie($expectCookie, $ctx->issuedExpectation, $expectMaxAge, $config->secureCookies));
+            }
+            if ($ctx->clearExpectation) {
+                $response = $response->withAddedHeader('Set-Cookie', self::cookie($expectCookie, '', 0, $config->secureCookies));
+            }
+            if ($ctx->clearSession) {
+                $response = $response->withAddedHeader(
+                    'Set-Cookie',
+                    self::cookie($cookieName, '', 0, $config->secureCookies)
+                );
+            }
+
+            return $response;
+        });
+
+        $app->get('/graphql', fn () => self::json(new Psr7Response(), ['error' => 'use POST'], 405));
+
+        // Angular routes: the fragment of /t/:fmt never reaches the server, but the page itself is public.
+        $app->get('/login', fn () => self::spa($config));
+        $app->get('/t/{fmt}', fn () => self::spa($config));
+        $app->get('/a/{id}', fn () => self::spa($config));
+        $app->get('/register/{token}', fn () => self::spa($config));
+        $app->get('/admin', fn () => self::spa($config));
+
+        // A website sends the browser here to end the hub session as well as its own. Then it returns the browser
+        // to its own return origin. Anything else goes to the sign-in page.
+        $app->get('/signout', function (Request $request) use ($config, $sessions, $cookieName, $pdo) {
+            $sessions->revoke($request->getCookieParams()[$cookieName] ?? null);
+            $return = (string) ($request->getQueryParams()['return'] ?? '');
+            $target = (new SignOutReturn($pdo))->allowed($return) ? $return : $config->basePath() . '/login';
+
+            return (new Psr7Response())
+                ->withStatus(302)
+                ->withHeader('Location', $target)
+                ->withHeader('Cache-Control', 'no-store')
+                ->withHeader('Set-Cookie', self::cookie($cookieName, '', 0, $config->secureCookies));
+        });
+        // Admin backups (see BackupService). Same origin and CSRF rules as GraphQL, and an admin session.
+        $sqlitePath = Config::sqlitePath();
+        $backups = new BackupService(
+            $pdo,
+            $clock,
+            $sessions,
+            Config::setting('BACKUP_DIR', dirname($sqlitePath) . '/backups'),
+            Config::setting('RESTORE_DIR', dirname($sqlitePath) . '/restores'),
+            $sqlitePath,
+            Config::setting('HUB_ENV_FILE', dirname(__DIR__, 2) . '/var/hub.env'),
+            Config::setting('BACKUP_PART_BYTES', ''),
+        );
+        $backupRoute = function (Request $request, callable $action) use ($config, $cookieName, $backups): Response {
+            $origin = $request->getHeaderLine('Origin');
+            if ($origin !== '' && $origin !== $config->origin()) {
+                return self::json(new Psr7Response(), ['error' => 'forbidden origin'], 403);
+            }
+            if ($request->getHeaderLine(self::CSRF_HEADER) !== '1') {
+                return self::json(new Psr7Response(), ['error' => 'missing CSRF header'], 403);
+            }
+            try {
+                $backups->requireAdmin($request->getCookieParams()[$cookieName] ?? null);
+
+                return $action($request);
+            } catch (AppError $e) {
+                $code = $e->getExtensions()['code'] ?? 'ERROR';
+                $status = match ($code) {
+                    'UNAUTHENTICATED' => 401,
+                    'FORBIDDEN' => 403,
+                    default => 400,
+                };
+
+                return self::json(new Psr7Response(), ['error' => $e->getMessage(), 'code' => $code], $status);
+            } catch (\RuntimeException $e) {
+                return self::json(new Psr7Response(), ['error' => $e->getMessage(), 'code' => 'SERVER_ERROR'], 500);
+            }
+        };
+        $app->post('/backups', fn (Request $request) => $backupRoute($request, function () use ($backups) {
+            return self::json(new Psr7Response(), ['id' => $backups->create(), 'partBytes' => $backups->partBytes()], 200);
+        }));
+        $app->get('/backups/{id}', fn (Request $request, Response $response, array $args) => $backupRoute($request, function () use ($backups, $args) {
+            $handle = $backups->openDownload((string) $args['id']);
+
+            return (new Psr7Response())
+                ->withBody(new Stream($handle))
+                ->withHeader('Content-Type', 'application/zip')
+                ->withHeader('Content-Disposition', 'attachment; filename="' . $args['id'] . '.zip"')
+                ->withHeader('Cache-Control', 'no-store');
+        }));
+        $app->post('/backups/restore', fn (Request $request) => $backupRoute($request, function (Request $request) use ($backups) {
+            return self::json(new Psr7Response(), $backups->restoreUpload($request->getBody()), 200);
+        }));
+
+        $app->get('/{path:.*}', function (Request $request) use ($config) {
+            $path = $request->getUri()->getPath();
+            if ($config->basePath() !== '' && str_starts_with($path, $config->basePath() . '/')) {
+                $path = substr($path, strlen($config->basePath()));
+            }
+            $relative = rawurldecode(ltrim($path, '/'));
+            $file = self::staticFile($config->webDist, $relative);
+
+            return $file === null ? self::spa($config) : self::file($file);
+        });
+
+        return $app;
+    }
+
+    /** @param array<mixed> $data */
+    private static function json(Response $response, array $data, int $status): Response
+    {
+        $response->getBody()->write((string) json_encode($data, JSON_UNESCAPED_SLASHES));
+
+        return $response->withStatus($status)->withHeader('Content-Type', 'application/json');
+    }
+
+    private static function spa(Config $config): Response
+    {
+        $index = rtrim($config->webDist, '/') . '/index.html';
+        if (!is_file($index)) {
+            $response = new Psr7Response(503);
+            $response->getBody()->write("The sign-in page is not built. Run 'npm run build' in sso-hub/web.\n");
+
+            return $response->withHeader('Content-Type', 'text/plain; charset=utf-8');
+        }
+
+        return self::file($index)
+            ->withHeader('Content-Security-Policy', self::CSP)
+            ->withHeader('Referrer-Policy', 'no-referrer')
+            ->withHeader('X-Content-Type-Options', 'nosniff')
+            ->withHeader('X-Frame-Options', 'DENY')
+            ->withHeader('Cache-Control', 'no-store');
+    }
+
+    private static function file(string $path): Response
+    {
+        $response = new Psr7Response();
+        $response->getBody()->write((string) file_get_contents($path));
+        $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+
+        return $response
+            ->withHeader('Content-Type', self::MIME[$ext] ?? 'application/octet-stream')
+            ->withHeader('X-Content-Type-Options', 'nosniff');
+    }
+
+    /** A file inside the built app folder, or null. Blocks path traversal. */
+    private static function staticFile(string $root, string $relative): ?string
+    {
+        if ($relative === '' || str_contains($relative, "\0")) {
+            return null;
+        }
+        $realRoot = realpath($root);
+        $real = realpath($root . '/' . $relative);
+        if ($realRoot === false || $real === false || !str_starts_with($real, $realRoot . '/') || !is_file($real)) {
+            return null;
+        }
+
+        return $real;
+    }
+
+    private static function cookie(string $name, string $value, int $maxAge, bool $secure): string
+    {
+        $parts = [$name . '=' . $value, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=' . $maxAge];
+        if ($secure) {
+            $parts[] = 'Secure';
+        }
+
+        return implode('; ', $parts);
+    }
+}

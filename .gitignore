@@ -1,0 +1,32 @@
+# Secrets and local environment (examples are kept)
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Databases
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Runtime and generated output
+var/
+*.log
+
+# Backup files
+*.bak
+*.bak-*
+*.phpterbak
+
+# Dependencies and build output
+vendor/
+node_modules/
+sso-hub/vendor/
+sso-hub/web/node_modules/
+sso-hub/web/dist/
+sso-hub/var/
+
+# Editors and OS files
+.idea/
+.vscode/
+.DS_Store

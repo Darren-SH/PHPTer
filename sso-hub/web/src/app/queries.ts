@@ -1,0 +1,96 @@
+/** GraphQL operations used by the hub pages. Keep in step with sso-hub/src/Graphql/Schema.php. */
+export const ME = `query { me { id username isAdmin } }`;
+
+export const LOGIN_REQUEST = `query($id: ID!) { loginRequest(id: $id) { siteName status } }`;
+
+export const VERIFY_TAG = `mutation($input: TagProofInput!, $requestId: ID) {
+  verifyTag(input: $input, requestId: $requestId) { signedIn redirectUrl user { id username } }
+}`;
+
+export const LOGOUT = `mutation { logout }`;
+
+export interface Viewer {
+  id: string;
+  username: string;
+  isAdmin: boolean;
+}
+
+export interface LoginResultData {
+  signedIn: boolean;
+  redirectUrl: string | null;
+  user: Viewer;
+}
+
+export const LOGIN_REQUEST_WITH_CODE = `query($id: ID!) { loginRequest(id: $id) { siteName status checkCode } }`;
+
+export const START_QR_LOGIN = `mutation($id: ID!) { startQrLogin(requestId: $id) { pollToken checkCode qrUrl } }`;
+
+export const QR_STATUS = `query($id: ID!, $pollToken: String!) {
+  qrStatus(requestId: $id, pollToken: $pollToken) { status redirectUrl }
+}`;
+
+export const APPROVE_QR_LOGIN = `mutation($id: ID!, $input: TagProofInput!) {
+  approveQrLogin(requestId: $id, input: $input)
+}`;
+
+export interface QrLoginStart {
+  pollToken: string;
+  checkCode: string;
+  qrUrl: string;
+}
+
+export const REGISTRATION_INVITE = `query($token: String!) {
+  registrationInvite(token: $token) { username siteName expiresAt formatVersion keyId }
+}`;
+
+export const COMPLETE_REGISTRATION = `mutation($token: String!, $input: TagRegistrationInput!) {
+  completeRegistration(token: $token, input: $input) { username }
+}`;
+
+export const START_HUB_QR = `mutation { startHubQr { pollToken checkCode qrUrl } }`;
+
+export const COMPLETE_HUB_QR = `mutation($requestId: ID!, $pollToken: String!) {
+  completeHubQr(requestId: $requestId, pollToken: $pollToken) { signedIn }
+}`;
+
+export const ADMIN_DATA = `query {
+  adminWebsites { id name returnUrls startUrl homeUrl canCreateUsers disabled }
+  adminUsers { id username websiteName isAdmin }
+}`;
+
+export const SET_WEBSITE_ENABLED = `mutation($id: ID!, $enabled: Boolean!) { setWebsiteEnabled(id: $id, enabled: $enabled) }`;
+export const SET_WEBSITE_RETURN_URLS = `mutation($id: ID!, $returnUrls: [String!]!) { setWebsiteReturnUrls(id: $id, returnUrls: $returnUrls) }`;
+export const DELETE_WEBSITE = `mutation($id: ID!) { deleteWebsite(id: $id) }`;
+export const SET_WEBSITE_CAN_CREATE = `mutation($id: ID!, $allowed: Boolean!) { setWebsiteCanCreateUsers(id: $id, allowed: $allowed) }`;
+export const SET_USER_ADMIN = `mutation($userId: ID!, $admin: Boolean!) { setUserAdmin(userId: $userId, admin: $admin) }`;
+
+export const ADD_WEBSITE = `mutation($name: String!, $returnUrls: [String!]!, $canCreateUsers: Boolean!, $startUrl: String) {
+  addWebsite(name: $name, returnUrls: $returnUrls, canCreateUsers: $canCreateUsers, startUrl: $startUrl) { id secret }
+}`;
+
+export const SET_WEBSITE_HOME_URL = `mutation($id: ID!, $homeUrl: String) { setWebsiteHomeUrl(id: $id, homeUrl: $homeUrl) }`;
+export const SET_WEBSITE_START_URL = `mutation($id: ID!, $startUrl: String) { setWebsiteStartUrl(id: $id, startUrl: $startUrl) }`;
+
+/** The hub's home page for a signed-in person: their websites as buttons. */
+export const HUB_HOME = `query { hubHome { username isAdmin sites { id name startUrl homeUrl } } }`;
+export const OPEN_SITE = `mutation($websiteId: ID!) { openSite(websiteId: $websiteId) }`;
+/** iPhone: the page waits for the tag's link to open in this browser and finish a website's sign-in. */
+export const EXPECT_TAG = `mutation($requestId: ID!) { expectTag(requestId: $requestId) }`;
+export const EXPECTED_SIGN_IN = `query { expectedSignIn { siteName } }`;
+export const COMPLETE_EXPECTED_SIGN_IN = `mutation($input: TagProofInput!) { completeExpectedSignIn(input: $input) { signedIn redirectUrl } }`;
+export const CONTINUE_WITH_SESSION = `mutation($requestId: ID!) { continueWithSession(requestId: $requestId) { signedIn redirectUrl } }`;
+
+export const VAULT_CHECK = `query { vaultCheck { iv ct } }`;
+export const VAULT_ENTRIES = `query($offset: Int, $limit: Int) { vaultEntries(offset: $offset, limit: $limit) { total items { id iv ct } } }`;
+export const SET_VAULT_CHECK = `mutation($iv: String!, $ct: String!) { setVaultCheck(iv: $iv, ct: $ct) }`;
+export const SAVE_VAULT_ENTRY = `mutation($id: ID, $iv: String!, $ct: String!) { saveVaultEntry(id: $id, iv: $iv, ct: $ct) { id iv ct } }`;
+export const DELETE_VAULT_ENTRY = `mutation($id: ID!) { deleteVaultEntry(id: $id) }`;
+
+export const CREATE_HUB_INVITE = `mutation($username: String!) { createHubInvite(username: $username) { registrationUrl expiresAt } }`;
+
+export const START_PROXY_TAP = `mutation($purpose: String!) { startProxyTap(purpose: $purpose) }`;
+export const PROXY_TAP_RESULT = `query($id: ID!) { proxyTapResult(id: $id) }`;
+export const PROXY_TAP_INFO = `query($id: ID!) { proxyTapInfo(id: $id) }`;
+export const COMPLETE_PROXY_TAP = `mutation($id: ID!, $input: TagProofInput!, $blob: String!) { completeProxyTap(id: $id, input: $input, blob: $blob) }`;
+
+export const LINK_REGISTRATION = `mutation($token: String!, $input: TagProofInput!) { linkRegistration(token: $token, input: $input) { username } }`;
