@@ -1,0 +1,829 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PHPTer\SsoHub\Graphql;
+
+use GraphQL\Type\Definition\InputObjectType;
+use GraphQL\Type\Definition\ObjectType;
+use GraphQL\Type\Definition\Type;
+use GraphQL\Type\Schema as GraphQLSchema;
+use InvalidArgumentException;
+use PHPTer\SsoHub\Admin\WebsiteAdmin;
+use PHPTer\SsoHub\Flow\ProxyTapFlow;
+use PHPTer\SsoHub\Auth\SessionService;
+use PHPTer\SsoHub\Auth\TagUrl;
+use PHPTer\SsoHub\Auth\RateLimiter;
+use PHPTer\SsoHub\Flow\LoginService;
+use PHPTer\SsoHub\Flow\QrFlow;
+use PHPTer\SsoHub\Flow\SignInExpectation;
+use PHPTer\SsoHub\Flow\SiteHome;
+use PHPTer\SsoHub\Flow\RegistrationFlow;
+use PHPTer\SsoHub\Flow\SiteFlow;
+use PHPTer\SsoHub\Support\AppError;
+use PHPTer\SsoHub\Support\Clock;
+use PHPTer\SsoHub\Vault\VaultStore;
+use PDO;
+
+/**
+ * Browser-facing GraphQL schema (design §7). Website operations come in a later step.
+ */
+final class Schema
+{
+    public function __construct(
+        private readonly PDO $pdo,
+        private readonly SessionService $sessions,
+        private readonly LoginService $login,
+        private readonly TagUrl $tagUrl,
+        private readonly Clock $clock,
+        private readonly SiteFlow $sites,
+        private readonly QrFlow $qr,
+        private readonly RateLimiter $limiter,
+        private readonly RegistrationFlow $registration,
+        private readonly ProxyTapFlow $proxy,
+    ) {
+    }
+
+    public function build(): GraphQLSchema
+    {
+        $user = new ObjectType([
+            'name' => 'User',
+            'fields' => [
+                'id' => Type::nonNull(Type::id()),
+                'username' => Type::nonNull(Type::string()),
+                'isAdmin' => Type::nonNull(Type::boolean()),
+            ],
+        ]);
+
+        $cipher = new ObjectType([
+            'name' => 'Cipher',
+            'fields' => [
+                'iv' => Type::nonNull(Type::string()),
+                'ct' => Type::nonNull(Type::string()),
+            ],
+        ]);
+
+        $vaultEntry = new ObjectType([
+            'name' => 'VaultEntry',
+            'fields' => [
+                'id' => Type::nonNull(Type::id()),
+                'iv' => Type::nonNull(Type::string()),
+                'ct' => Type::nonNull(Type::string()),
+            ],
+        ]);
+
+        $vaultPage = new ObjectType([
+            'name' => 'VaultPage',
+            'fields' => [
+                'total' => Type::nonNull(Type::int()),
+                'items' => Type::nonNull(Type::listOf(Type::nonNull($vaultEntry))),
+            ],
+        ]);
+
+        $adminWebsite = new ObjectType([
+            'name' => 'AdminWebsite',
+            'fields' => [
+                'id' => Type::nonNull(Type::id()),
+                'name' => Type::nonNull(Type::string()),
+                'returnUrls' => Type::nonNull(Type::listOf(Type::nonNull(Type::string()))),
+                'startUrl' => Type::string(),
+                'homeUrl' => Type::string(),
+                'canCreateUsers' => Type::nonNull(Type::boolean()),
+                'disabled' => Type::nonNull(Type::boolean()),
+            ],
+        ]);
+
+        $hubSite = new ObjectType([
+            'name' => 'HubSite',
+            'fields' => [
+                'id' => Type::nonNull(Type::id()),
+                'name' => Type::nonNull(Type::string()),
+                'startUrl' => Type::nonNull(Type::string()),
+                'homeUrl' => Type::string(),
+            ],
+        ]);
+
+        $hubHome = new ObjectType([
+            'name' => 'HubHome',
+            'fields' => [
+                'username' => Type::nonNull(Type::string()),
+                'isAdmin' => Type::nonNull(Type::boolean()),
+                'sites' => Type::nonNull(Type::listOf(Type::nonNull($hubSite))),
+            ],
+        ]);
+
+        $expectedSignIn = new ObjectType([
+            'name' => 'ExpectedSignIn',
+            'fields' => [
+                'siteName' => Type::nonNull(Type::string()),
+            ],
+        ]);
+
+        $continued = new ObjectType([
+            'name' => 'Continued',
+            'fields' => [
+                'signedIn' => Type::nonNull(Type::boolean()),
+                'redirectUrl' => Type::nonNull(Type::string()),
+            ],
+        ]);
+
+        $addedWebsite = new ObjectType([
+            'name' => 'AddedWebsite',
+            'fields' => [
+                'id' => Type::nonNull(Type::id()),
+                'secret' => Type::nonNull(Type::string()), // shown once
+            ],
+        ]);
+
+        $adminUser = new ObjectType([
+            'name' => 'AdminUser',
+            'fields' => [
+                'id' => Type::nonNull(Type::id()),
+                'username' => Type::nonNull(Type::string()),
+                'websiteName' => Type::string(),
+                'isAdmin' => Type::nonNull(Type::boolean()),
+            ],
+        ]);
+
+        $loginRequestInfo = new ObjectType([
+            'name' => 'LoginRequestInfo',
+            'fields' => [
+                'siteName' => Type::string(), // null for a sign-in to the hub itself (design §6.6)
+                'status' => Type::nonNull(Type::string()),
+                'checkCode' => Type::string(), // only for QR requests (design §6.3)
+            ],
+        ]);
+
+        $loginResult = new ObjectType([
+            'name' => 'LoginResult',
+            'fields' => [
+                'signedIn' => Type::nonNull(Type::boolean()),
+                'redirectUrl' => Type::string(),
+                'user' => [
+                    'type' => Type::nonNull($user),
+                    'resolve' => fn (array $root): array => $this->userById($root['userId']) ?? [],
+                ],
+            ],
+        ]);
+
+        $siteUser = new ObjectType([
+            'name' => 'SiteUser',
+            'fields' => [
+                'id' => Type::nonNull(Type::id()),
+                'username' => Type::nonNull(Type::string()),
+                // True only for hub admins. Set by the hub from its own record; a website cannot change it.
+                'isAdmin' => Type::nonNull(Type::boolean()),
+            ],
+        ]);
+
+        $createdLoginRequest = new ObjectType([
+            'name' => 'CreatedLoginRequest',
+            'fields' => [
+                'requestId' => Type::nonNull(Type::id()),
+                'loginUrl' => Type::nonNull(Type::string()),
+                'expiresAt' => Type::nonNull(Type::string()), // ISO-8601 UTC (design §10 DateTime)
+            ],
+        ]);
+
+        $qrLogin = new ObjectType([
+            'name' => 'QrLogin',
+            'fields' => [
+                'pollToken' => Type::nonNull(Type::string()),
+                'checkCode' => Type::nonNull(Type::string()),
+                'qrUrl' => Type::nonNull(Type::string()),
+            ],
+        ]);
+
+        $qrStatus = new ObjectType([
+            'name' => 'QrStatus',
+            'fields' => [
+                'status' => Type::nonNull(Type::string()),
+                'redirectUrl' => Type::string(),
+            ],
+        ]);
+
+        $registrationLink = new ObjectType([
+            'name' => 'RegistrationLink',
+            'fields' => [
+                'registrationUrl' => Type::nonNull(Type::string()),
+                'expiresAt' => Type::nonNull(Type::string()),
+            ],
+        ]);
+
+        $registrationInfo = new ObjectType([
+            'name' => 'RegistrationInfo',
+            'fields' => [
+                'username' => Type::nonNull(Type::string()),
+                'siteName' => Type::nonNull(Type::string()),
+                'expiresAt' => Type::nonNull(Type::string()),
+                'formatVersion' => Type::nonNull(Type::int()),
+                'keyId' => Type::nonNull(Type::string()),
+            ],
+        ]);
+
+        $registrationDone = new ObjectType([
+            'name' => 'RegistrationDone',
+            'fields' => [
+                'username' => Type::nonNull(Type::string()),
+            ],
+        ]);
+
+        $tagRegistration = new InputObjectType([
+            'name' => 'TagRegistrationInput',
+            'fields' => [
+                'formatVersion' => Type::nonNull(Type::int()),
+                'keyId' => Type::nonNull(Type::string()),
+                'secret' => Type::nonNull(Type::string()),
+                'model' => Type::nonNull(Type::string()),
+            ],
+        ]);
+
+        $tagProof = new InputObjectType([
+            'name' => 'TagProofInput',
+            'fields' => [
+                'formatVersion' => Type::nonNull(Type::int()),
+                'keyId' => Type::nonNull(Type::string()),
+                'secret' => Type::nonNull(Type::string()),
+            ],
+        ]);
+
+        $query = new ObjectType([
+            'name' => 'Query',
+            'fields' => [
+                'registrationInvite' => [
+                    'type' => $registrationInfo,
+                    'args' => ['token' => Type::nonNull(Type::string())],
+                    'resolve' => fn (mixed $root, array $args): array => $this->registration->inspect((string) $args['token']),
+                ],
+                'me' => [
+                    'type' => $user,
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): ?array {
+                        $userId = $this->sessions->userIdFor($ctx->sessionToken);
+
+                        return $userId === null ? null : $this->userById($userId);
+                    },
+                ],
+                'proxyTapInfo' => [
+                    'type' => Type::nonNull(Type::string()),
+                    'args' => ['id' => Type::nonNull(Type::id())],
+                    'resolve' => fn (mixed $root, array $args): string => $this->proxy->purpose((string) $args['id']),
+                ],
+                'proxyTapResult' => [
+                    'type' => Type::string(),
+                    'args' => ['id' => Type::nonNull(Type::id())],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): ?string {
+                        return $this->proxy->result((string) $args['id'], $this->requireSession($ctx));
+                    },
+                ],
+                'vaultCheck' => [
+                    'type' => $cipher,
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): ?array {
+                        return (new VaultStore($this->pdo, $this->clock))->check($this->requireSession($ctx));
+                    },
+                ],
+                'vaultEntries' => [
+                    'type' => Type::nonNull($vaultPage),
+                    'args' => [
+                        'offset' => Type::int(),
+                        'limit' => Type::int(),
+                    ],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $userId = $this->requireSession($ctx);
+
+                        return (new VaultStore($this->pdo, $this->clock))->page(
+                            $userId,
+                            (int) ($args['offset'] ?? 0),
+                            (int) ($args['limit'] ?? 20),
+                        );
+                    },
+                ],
+                'adminWebsites' => [
+                    'type' => Type::nonNull(Type::listOf(Type::nonNull($adminWebsite))),
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $this->requireAdmin($ctx);
+
+                        return (new WebsiteAdmin($this->pdo, $this->clock))->list();
+                    },
+                ],
+                'expectedSignIn' => [
+                    'type' => $expectedSignIn,
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): ?array {
+                        $requestId = (new SignInExpectation($this->pdo, $this->clock))->requestFor($ctx->expectationToken);
+                        $name = $requestId === null ? null : $this->pendingSiteName($requestId);
+
+                        return $name === null ? null : ['siteName' => $name];
+                    },
+                ],
+                'hubHome' => [
+                    'type' => Type::nonNull($hubHome),
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $userId = $this->requireSession($ctx);
+                        $stmt = $this->pdo->prepare('SELECT username, is_admin FROM users WHERE id = ? AND deleted_at IS NULL');
+                        $stmt->execute([$userId]);
+                        $row = $stmt->fetch();
+                        if ($row === false) {
+                            throw new AppError('UNAUTHENTICATED', 'Sign in first.');
+                        }
+
+                        return [
+                            'username' => (string) $row['username'],
+                            'isAdmin' => (int) $row['is_admin'] === 1,
+                            'sites' => (new SiteHome($this->pdo, $this->clock))->sites($userId),
+                        ];
+                    },
+                ],
+                'adminUsers' => [
+                    'type' => Type::nonNull(Type::listOf(Type::nonNull($adminUser))),
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $this->requireAdmin($ctx);
+
+                        return (new WebsiteAdmin($this->pdo, $this->clock))->listUsers();
+                    },
+                ],
+                'getUser' => [
+                    'type' => $siteUser,
+                    'args' => ['userId' => Type::nonNull(Type::id())],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): ?array {
+                        $this->requireSite($ctx);
+
+                        return $this->sites->getUser((string) $args['userId']);
+                    },
+                ],
+                'qrStatus' => [
+                    'type' => Type::nonNull($qrStatus),
+                    'args' => [
+                        'requestId' => Type::nonNull(Type::id()),
+                        'pollToken' => Type::nonNull(Type::string()),
+                    ],
+                    'resolve' => function (mixed $root, array $args): array {
+                        $requestId = (string) $args['requestId'];
+                        $retryMs = $this->limiter->hit('qr-poll:' . $requestId, QrFlow::POLL_LIMIT, QrFlow::POLL_WINDOW_MS);
+                        if ($retryMs !== null) {
+                            throw new AppError('RATE_LIMITED', 'Polling too fast.', ['retryAfter' => (int) ceil($retryMs / 1000)]);
+                        }
+
+                        return $this->qr->poll($requestId, (string) $args['pollToken']);
+                    },
+                ],
+                'loginRequest' => [
+                    'type' => $loginRequestInfo,
+                    'args' => ['id' => Type::nonNull(Type::id())],
+                    'resolve' => fn (mixed $root, array $args): ?array => $this->loginRequestInfo((string) $args['id']),
+                ],
+            ],
+        ]);
+
+        $mutation = new ObjectType([
+            'name' => 'Mutation',
+            'fields' => [
+                'createUser' => [
+                    'type' => Type::nonNull($registrationLink),
+                    'args' => ['username' => Type::nonNull(Type::string())],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $websiteId = $this->requireSite($ctx);
+
+                        return $this->registration->createInvite($websiteId, (string) $args['username']);
+                    },
+                ],
+                'completeRegistration' => [
+                    'type' => Type::nonNull($registrationDone),
+                    'args' => [
+                        'token' => Type::nonNull(Type::string()),
+                        'input' => Type::nonNull($tagRegistration),
+                    ],
+                    'resolve' => function (mixed $root, array $args): array {
+                        $input = $args['input'];
+                        $proof = $this->proofFrom($input);
+
+                        return $this->registration->complete((string) $args['token'], $proof, (string) $input['model']);
+                    },
+                ],
+                'linkRegistration' => [
+                    'type' => Type::nonNull($registrationDone),
+                    'args' => [
+                        'token' => Type::nonNull(Type::string()),
+                        'input' => Type::nonNull($tagProof),
+                    ],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        // Same tag check as sign-in (rate limited per address): the tag must already belong to an account.
+                        $userId = $this->login->verifyTagOnly($this->proofFrom($args['input']), $ctx->ip);
+
+                        return $this->registration->link((string) $args['token'], $userId);
+                    },
+                ],
+                'verifyTag' => [
+                    'type' => Type::nonNull($loginResult),
+                    'args' => [
+                        'requestId' => Type::id(),
+                        'input' => Type::nonNull($tagProof),
+                    ],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $proof = $this->proofFrom($args['input']);
+
+                        $requestId = isset($args['requestId']) ? (string) $args['requestId'] : null;
+                        $result = $this->login->loginWithTag($requestId, $proof, $ctx->ip);
+                        $ctx->issuedSessionToken = $result['sessionToken'];
+
+                        return [
+                            'signedIn' => true,
+                            'redirectUrl' => $result['redirectUrl'],
+                            'userId' => $result['userId'],
+                        ];
+                    },
+                ],
+                'startHubQr' => [
+                    'type' => Type::nonNull($qrLogin),
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $retryMs = $this->limiter->hit('hub-qr-start:' . $ctx->ip, 30, 60_000);
+                        if ($retryMs !== null) {
+                            throw new AppError('RATE_LIMITED', 'Too many attempts. Try again shortly.', ['retryAfter' => (int) ceil($retryMs / 1000)]);
+                        }
+
+                        return $this->qr->startHub();
+                    },
+                ],
+                'completeHubQr' => [
+                    'type' => Type::nonNull($loginResult),
+                    'args' => [
+                        'requestId' => Type::nonNull(Type::id()),
+                        'pollToken' => Type::nonNull(Type::string()),
+                    ],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $userId = $this->qr->completeHub((string) $args['requestId'], (string) $args['pollToken']);
+                        $ctx->issuedSessionToken = $this->sessions->create($userId);
+
+                        return ['signedIn' => true, 'redirectUrl' => null, 'userId' => $userId];
+                    },
+                ],
+                'startQrLogin' => [
+                    'type' => Type::nonNull($qrLogin),
+                    'args' => ['requestId' => Type::nonNull(Type::id())],
+                    'resolve' => fn (mixed $root, array $args): array => $this->qr->start((string) $args['requestId']),
+                ],
+                'approveQrLogin' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'args' => [
+                        'requestId' => Type::nonNull(Type::id()),
+                        'input' => Type::nonNull($tagProof),
+                    ],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): bool {
+                        $proof = $this->proofFrom($args['input']);
+                        $userId = $this->login->verifyTagOnly($proof, $ctx->ip);
+                        $this->qr->approve((string) $args['requestId'], $userId);
+
+                        return true;
+                    },
+                ],
+                'createLoginRequest' => [
+                    'type' => Type::nonNull($createdLoginRequest),
+                    'args' => [
+                        'returnUrl' => Type::nonNull(Type::string()),
+                        'state' => Type::nonNull(Type::string()),
+                    ],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $websiteId = $this->requireSite($ctx);
+
+                        return $this->sites->createLoginRequest($websiteId, (string) $args['returnUrl'], (string) $args['state']);
+                    },
+                ],
+                'exchangeCode' => [
+                    'type' => Type::nonNull($siteUser),
+                    'args' => ['code' => Type::nonNull(Type::string())],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $websiteId = $this->requireSite($ctx);
+
+                        return $this->sites->exchangeCode($websiteId, (string) $args['code']);
+                    },
+                ],
+                'startProxyTap' => [
+                    'type' => Type::nonNull(Type::id()),
+                    'args' => ['purpose' => Type::nonNull(Type::string())],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): string {
+                        return $this->proxy->start($this->requireSession($ctx), (string) $args['purpose']);
+                    },
+                ],
+                'completeProxyTap' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'args' => [
+                        'id' => Type::nonNull(Type::id()),
+                        'input' => Type::nonNull($tagProof),
+                        'blob' => Type::nonNull(Type::string()),
+                    ],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): bool {
+                        $this->proxy->complete((string) $args['id'], $this->proofFrom($args['input']), (string) $args['blob'], $ctx->ip);
+
+                        return true;
+                    },
+                ],
+                'setVaultCheck' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'args' => ['iv' => Type::nonNull(Type::string()), 'ct' => Type::nonNull(Type::string())],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): bool {
+                        $userId = $this->requireSession($ctx);
+                        $this->vaultCall(fn (VaultStore $v) => $v->setCheck($userId, (string) $args['iv'], (string) $args['ct']));
+
+                        return true;
+                    },
+                ],
+                'saveVaultEntry' => [
+                    'type' => Type::nonNull($vaultEntry),
+                    'args' => [
+                        'id' => Type::id(),
+                        'iv' => Type::nonNull(Type::string()),
+                        'ct' => Type::nonNull(Type::string()),
+                    ],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $userId = $this->requireSession($ctx);
+
+                        return $this->vaultCall(fn (VaultStore $v) => $v->save(
+                            $userId,
+                            isset($args['id']) ? (string) $args['id'] : null,
+                            (string) $args['iv'],
+                            (string) $args['ct'],
+                        ));
+                    },
+                ],
+                'deleteVaultEntry' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'args' => ['id' => Type::nonNull(Type::id())],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): bool {
+                        $userId = $this->requireSession($ctx);
+                        $this->vaultCall(fn (VaultStore $v) => $v->delete($userId, (string) $args['id']));
+
+                        return true;
+                    },
+                ],
+                'addWebsite' => [
+                    'type' => Type::nonNull($addedWebsite),
+                    'args' => [
+                        'name' => Type::nonNull(Type::string()),
+                        'returnUrls' => Type::nonNull(Type::listOf(Type::nonNull(Type::string()))),
+                        'canCreateUsers' => Type::nonNull(Type::boolean()),
+                        'startUrl' => Type::string(),
+                    ],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $this->requireAdmin($ctx);
+                        try {
+                            return (new WebsiteAdmin($this->pdo, $this->clock))->add(
+                                (string) $args['name'],
+                                array_values((array) $args['returnUrls']),
+                                (bool) $args['canCreateUsers'],
+                                isset($args['startUrl']) ? (string) $args['startUrl'] : null,
+                            );
+                        } catch (InvalidArgumentException $e) {
+                            throw new AppError('BAD_USER_INPUT', $e->getMessage());
+                        }
+                    },
+                ],
+                'createHubInvite' => [
+                    'type' => Type::nonNull($registrationLink),
+                    'args' => ['username' => Type::nonNull(Type::string())],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $this->requireAdmin($ctx);
+                        $siteId = (new WebsiteAdmin($this->pdo, $this->clock))->hubSiteId();
+
+                        return $this->registration->createInvite($siteId, (string) $args['username']);
+                    },
+                ],
+                'setWebsiteEnabled' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'args' => ['id' => Type::nonNull(Type::id()), 'enabled' => Type::nonNull(Type::boolean())],
+                    'resolve' => fn (mixed $root, array $args, RequestContext $ctx): bool => $this->adminAction($ctx, function (WebsiteAdmin $admin) use ($args): void {
+                        $args['enabled'] ? $admin->enable((string) $args['id']) : $admin->disable((string) $args['id']);
+                    }),
+                ],
+                'setWebsiteReturnUrls' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'args' => ['id' => Type::nonNull(Type::id()), 'returnUrls' => Type::nonNull(Type::listOf(Type::nonNull(Type::string())))],
+                    'resolve' => fn (mixed $root, array $args, RequestContext $ctx): bool => $this->adminAction($ctx, function (WebsiteAdmin $admin) use ($args): void {
+                        $admin->setReturnUrls((string) $args['id'], array_values((array) $args['returnUrls']));
+                    }),
+                ],
+                'deleteWebsite' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'args' => ['id' => Type::nonNull(Type::id())],
+                    'resolve' => fn (mixed $root, array $args, RequestContext $ctx): bool => $this->adminAction($ctx, function (WebsiteAdmin $admin) use ($args): void {
+                        $admin->delete((string) $args['id']);
+                    }),
+                ],
+                'setWebsiteStartUrl' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'args' => ['id' => Type::nonNull(Type::id()), 'startUrl' => Type::string()],
+                    'resolve' => fn (mixed $root, array $args, RequestContext $ctx): bool => $this->adminAction($ctx, function (WebsiteAdmin $admin) use ($args): void {
+                        $admin->setStartUrl((string) $args['id'], isset($args['startUrl']) ? (string) $args['startUrl'] : null);
+                    }),
+                ],
+                'setWebsiteHomeUrl' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'args' => ['id' => Type::nonNull(Type::id()), 'homeUrl' => Type::string()],
+                    'resolve' => fn (mixed $root, array $args, RequestContext $ctx): bool => $this->adminAction($ctx, function (WebsiteAdmin $admin) use ($args): void {
+                        $admin->setHomeUrl((string) $args['id'], isset($args['homeUrl']) ? (string) $args['homeUrl'] : null);
+                    }),
+                ],
+                'openSite' => [
+                    'type' => Type::nonNull(Type::string()),
+                    'args' => ['websiteId' => Type::nonNull(Type::id())],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): string {
+                        $userId = $this->requireSession($ctx);
+
+                        return (new SiteHome($this->pdo, $this->clock))->open(
+                            $userId,
+                            (string) $args['websiteId'],
+                            $this->sessions->createdAtFor($ctx->sessionToken),
+                        );
+                    },
+                ],
+                'expectTag' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'args' => ['requestId' => Type::nonNull(Type::id())],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): bool {
+                        $requestId = (string) $args['requestId'];
+                        if ($this->pendingSiteName($requestId) === null) {
+                            throw new AppError('FLOW_EXPIRED', 'This sign-in link has expired. Start again from the website.');
+                        }
+                        $ctx->issuedExpectation = (new SignInExpectation($this->pdo, $this->clock))->create($requestId);
+
+                        return true;
+                    },
+                ],
+                'completeExpectedSignIn' => [
+                    'type' => Type::nonNull($continued),
+                    'args' => ['input' => Type::nonNull($tagProof)],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $expectation = new SignInExpectation($this->pdo, $this->clock);
+                        $requestId = $expectation->requestFor($ctx->expectationToken);
+                        if ($requestId === null) {
+                            throw new AppError('FLOW_EXPIRED', 'Start sign-in again from the website.');
+                        }
+                        $redirectUrl = $this->login->completeExpectedSignIn($requestId, $this->proofFrom($args['input']), $ctx->ip);
+                        $expectation->forget($ctx->expectationToken);
+                        $ctx->clearExpectation = true;
+
+                        return ['signedIn' => true, 'redirectUrl' => $redirectUrl];
+                    },
+                ],
+                'continueWithSession' => [
+                    'type' => Type::nonNull($continued),
+                    'args' => ['requestId' => Type::nonNull(Type::id())],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $userId = $this->requireSession($ctx);
+                        $redirectUrl = $this->login->continueWithSession((string) $args['requestId'], $userId, new SiteHome($this->pdo, $this->clock));
+
+                        return ['signedIn' => true, 'redirectUrl' => $redirectUrl];
+                    },
+                ],
+                'setWebsiteCanCreateUsers' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'args' => ['id' => Type::nonNull(Type::id()), 'allowed' => Type::nonNull(Type::boolean())],
+                    'resolve' => fn (mixed $root, array $args, RequestContext $ctx): bool => $this->adminAction($ctx, function (WebsiteAdmin $admin) use ($args): void {
+                        $admin->setCanCreateUsers((string) $args['id'], (bool) $args['allowed']);
+                    }),
+                ],
+                'setUserAdmin' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'args' => ['userId' => Type::nonNull(Type::id()), 'admin' => Type::nonNull(Type::boolean())],
+                    'resolve' => fn (mixed $root, array $args, RequestContext $ctx): bool => $this->adminAction($ctx, function (WebsiteAdmin $admin) use ($args): void {
+                        $admin->setAdmin((string) $args['userId'], (bool) $args['admin']);
+                    }),
+                ],
+                'logout' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): bool {
+                        $this->sessions->revoke($ctx->sessionToken);
+                        $ctx->clearSession = true;
+
+                        return true;
+                    },
+                ],
+            ],
+        ]);
+
+        return new GraphQLSchema(['query' => $query, 'mutation' => $mutation]);
+    }
+
+    /** @param array<string, mixed> $input */
+    private function proofFrom(array $input): array
+    {
+        try {
+            return $this->tagUrl->proofFromParts(
+                (int) $input['formatVersion'],
+                (string) $input['keyId'],
+                (string) $input['secret'],
+            );
+        } catch (InvalidArgumentException) {
+            throw AppError::authFailed(); // malformed tags look the same as wrong ones
+        }
+    }
+
+    /** Vault operations need a signed-in hub account (any account). */
+    /** The website's name for a request that is still pending and not expired, or null. */
+    private function pendingSiteName(string $requestId): ?string
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT w.name FROM login_requests lr JOIN websites w ON w.id = lr.website_id "
+            . "WHERE lr.id = ? AND lr.status = 'pending' AND lr.expires_at > ? AND w.deleted_at IS NULL"
+        );
+        $stmt->execute([$requestId, $this->clock->nowMs()]);
+        $name = $stmt->fetchColumn();
+
+        return $name === false ? null : (string) $name;
+    }
+
+    private function requireSession(RequestContext $ctx): string
+    {
+        $userId = $this->sessions->userIdFor($ctx->sessionToken);
+        if ($userId === null) {
+            throw new AppError('UNAUTHENTICATED', 'Sign in first.');
+        }
+
+        return $userId;
+    }
+
+    /** @template T @param callable(VaultStore): T $action @return T */
+    private function vaultCall(callable $action): mixed
+    {
+        try {
+            return $action(new VaultStore($this->pdo, $this->clock));
+        } catch (InvalidArgumentException $e) {
+            throw new AppError('BAD_USER_INPUT', $e->getMessage());
+        }
+    }
+
+    /** Admin pages need a signed-in hub account with is_admin set. */
+    private function requireAdmin(RequestContext $ctx): string
+    {
+        $userId = $this->sessions->userIdFor($ctx->sessionToken);
+        if ($userId === null) {
+            throw new AppError('UNAUTHENTICATED', 'Sign in first.');
+        }
+        $stmt = $this->pdo->prepare('SELECT is_admin FROM users WHERE id = ? AND deleted_at IS NULL');
+        $stmt->execute([$userId]);
+        $row = $stmt->fetch();
+        if ($row === false || (int) $row['is_admin'] !== 1) {
+            throw new AppError('FORBIDDEN', 'Admins only.');
+        }
+
+        return $userId;
+    }
+
+    /** Runs an admin change; invalid requests (unknown id, last admin) become BAD_USER_INPUT. */
+    private function adminAction(RequestContext $ctx, callable $action): bool
+    {
+        $this->requireAdmin($ctx);
+        try {
+            $action(new WebsiteAdmin($this->pdo, $this->clock));
+        } catch (InvalidArgumentException $e) {
+            throw new AppError('BAD_USER_INPUT', $e->getMessage());
+        }
+
+        return true;
+    }
+
+    /** Website operations need credentials that the HTTP layer verified (SiteAuth). */
+    private function requireSite(RequestContext $ctx): string
+    {
+        if ($ctx->websiteId === null) {
+            throw new AppError('UNAUTHENTICATED', 'Website credentials are required.');
+        }
+
+        return $ctx->websiteId;
+    }
+
+    /** @return array{id: string, username: string}|null */
+    private function userById(string $id): ?array
+    {
+        $stmt = $this->pdo->prepare('SELECT id, username, is_admin FROM users WHERE id = ? AND deleted_at IS NULL');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch();
+
+        return $row === false ? null : [
+            'id' => (string) $row['id'],
+            'username' => (string) $row['username'],
+            'isAdmin' => (int) $row['is_admin'] === 1,
+        ];
+    }
+
+    /** Shows the website name and the effective status of a request. Never returns its return URL. */
+    private function loginRequestInfo(string $id): ?array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT lr.status, lr.expires_at, lr.check_code, w.name FROM login_requests lr '
+            . 'LEFT JOIN websites w ON w.id = lr.website_id WHERE lr.id = ?'
+        );
+        $stmt->execute([$id]);
+        $row = $stmt->fetch();
+        if ($row === false) {
+            return null;
+        }
+        $status = (string) $row['status'];
+        if ($status === 'pending' && (int) $row['expires_at'] <= $this->clock->nowMs()) {
+            $status = 'expired';
+        }
+
+        return [
+            'siteName' => $row['name'] === null ? null : (string) $row['name'],
+            'status' => $status,
+            'checkCode' => $row['check_code'] === null ? null : (string) $row['check_code'],
+        ];
+    }
+}
