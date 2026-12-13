@@ -19,14 +19,18 @@ Two deployments share one nginx server. Each has its own location block, databas
 
 ## Script settings
 
-`deploy/publish.sh` and `deploy/auto-deploy.sh` read these from the environment. The defaults are examples only:
+`deploy/release.sh` and `deploy/auto-deploy.sh` read these from the environment. There are no defaults for the paths; the cron entry sets them:
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `PHPTER_REPO` | parent of `sso-hub/` | git checkout that holds `sso-hub/` |
-| `PHPTER_DEPLOYED` | `/path/to/phpter-deployed` (must be set) | deployed folder |
-| `DEPLOY_REF` | `origin/release/1.0` | ref the deployed build follows |
-| `PHPTER_NODE_BIN` | unset | Node 24 `bin` directory, put first on `PATH` (auto-deploy only) |
+| Variable | Meaning |
+|---|---|
+| `PHPTER_REPO` | git checkout that holds `sso-hub/` |
+| `PHPTER_DEPLOYED_RELEASES`, `PHPTER_TEST_RELEASES` | folder with one `<commit>/` per release and a `current` symlink to the live one |
+| `PHPTER_DEPLOYED_SHARED`, `PHPTER_TEST_SHARED` | folder with `var/` (env file, database, backups), linked into every release |
+| `PHPTER_DEPLOYED_LINK`, `PHPTER_TEST_LINK` | the path nginx serves (`/sso/` and `/sso-test/`), a symlink to the `current` link |
+| `PHPTER_NODE_BIN` | Node 24 `bin` directory, put first on `PATH` (optional) |
+| `PHPTER_KEEP` | releases kept besides the live one (default 5) |
+
+`deploy/publish.sh` is the older in-place build, kept for development. Cron no longer uses it.
 
 ## Web build base path
 
@@ -43,12 +47,12 @@ Admin backups are supported for SQLite only. A MySQL deployment cannot make a ba
 
 ## Auto-deploy
 
-Cron runs `deploy/auto-deploy.sh` every 10 minutes. When `DEPLOY_REF` moves, it rebuilds `/sso/` and `/sso-test/` and runs the deployed migrations. When `deploy/nginx/` changed in that update, it also runs `nginx -t` and reloads nginx.
+Cron runs `deploy/auto-deploy.sh` every 10 minutes. For each hub it compares `origin/main` with that hub's live release, and runs `deploy/release.sh` when they differ.
 
-The reload needs root, so the script uses `sudo -n` (never prompts). Install this once, as an operator, and check it:
+`deploy/release.sh deployed|test [ref]` builds the release in its own folder (`<RELEASES>/<commit>/`, with `var/` linked to the shared folder), runs the migrations on the shared database, and then moves the `current` symlink to the new release in one step. The old release serves until that switch, so there is no downtime. Each migration must work with the release before it, because both share one database for a short time.
 
-```
-sudo sh -c 'printf "%s\n" "<deploy-user> ALL=(root) NOPASSWD: /usr/sbin/nginx -t, /usr/bin/systemctl reload nginx" > /etc/sudoers.d/ssohub-nginx && chmod 440 /etc/sudoers.d/ssohub-nginx && visudo -c'
-```
+Releases older than the newest five are removed, never the live one. To roll back, point `current` at an older release folder (see the release folders' `current` link).
 
-If the rule is missing, the log says `nginx reload failed`. The reload is then retried only in a later run that rebuilds because git changed. nginx is never reloaded when git has not changed.
+The cron entry is in the operator's crontab. Use the same `flock` as the manual run, so two runs cannot overlap.
+
+nginx does not need a reload for a release, because the location blocks serve through the symlinks. Reload is still needed when `deploy/nginx/` changes; that needs root, which is set up with the `sudo` rule in the operator's notes.
