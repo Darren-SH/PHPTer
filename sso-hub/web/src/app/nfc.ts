@@ -124,7 +124,8 @@ export function eraseTag(signal: AbortSignal): Promise<void> {
     };
     signal.addEventListener('abort', () => finish(() => reject(new NfcCancelled(t('keys.cancelled')))), { once: true });
     reader.addEventListener('reading', () => {
-      reader.write({ records: [] }).then(
+      // An 'empty' record is how Web NFC clears a tag. An empty records list is not a valid write on Android.
+      reader.write({ records: [{ recordType: 'empty', data: '' }] }).then(
         () => finish(resolve),
         () => finish(() => reject(new Error(t('keys.eraseFailed')))),
       );
