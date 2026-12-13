@@ -103,6 +103,37 @@ export function writeLargestTagUrl(urls: string[], signal: AbortSignal, overwrit
 }
 
 /** Writes one URL (for example a restore). Same as writeLargestTagUrl with a single candidate. */
+/**
+ * Erases one tapped tag by writing an empty NDEF message, so a later write is not refused as occupied.
+ * Erasing a tag removes whatever sign-in link it held, so the caller must confirm first.
+ */
+export function eraseTag(signal: AbortSignal): Promise<void> {
+  const NdefReader = (window as unknown as { NDEFReader: new () => NdefReaderLike }).NDEFReader;
+  const reader = new NdefReader();
+
+  return new Promise<void>((resolve, reject) => {
+    const scan = new AbortController();
+    let settled = false;
+    const finish = (settle: () => void) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      scan.abort();
+      settle();
+    };
+    signal.addEventListener('abort', () => finish(() => reject(new NfcCancelled(t('keys.cancelled')))), { once: true });
+    reader.addEventListener('reading', () => {
+      reader.write({ records: [] }).then(
+        () => finish(resolve),
+        () => finish(() => reject(new Error(t('keys.eraseFailed')))),
+      );
+    });
+    reader.addEventListener('readingerror', () => finish(() => reject(new Error(t('keys.eraseFailed')))));
+    reader.scan({ signal: scan.signal }).catch(() => finish(() => reject(new Error(t('keys.eraseFailed')))));
+  });
+}
+
 export async function writeTagUrl(url: string, signal: AbortSignal, overwrite = false): Promise<void> {
   await writeLargestTagUrl([url], signal, overwrite);
 }
