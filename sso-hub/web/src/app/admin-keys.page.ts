@@ -1,7 +1,7 @@
 import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { messageFor } from './errors';
-import { NfcCancelled, RawTagDump, nfcSupported, readRawTag, readTag, writeEachTag } from './nfc';
+import { NfcCancelled, RawTagDump, eraseTag, nfcSupported, readRawTag, readTag, writeEachTag } from './nfc';
 import { proofFromTagUrl } from './tag-proof';
 import { tagToWords, wordsToTag } from './tag-backup';
 import { ViewerService } from './viewer';
@@ -33,6 +33,12 @@ import { TranslatePipe, t } from './i18n';
           } @else {
             <button type="button" [disabled]="busy()" (click)="startCopy()">{{ 'keys.startCopying' | t }}</button>
           }
+        </div>
+
+        <h2>{{ 'keys.eraseTitle' | t }}</h2>
+        <p>{{ 'keys.eraseHint' | t }}</p>
+        <div class="row">
+          <button type="button" class="danger" [disabled]="busy() || running() !== null" (click)="eraseOne()">{{ 'keys.eraseButton' | t }}</button>
         </div>
 
         <h2>{{ 'keys.phraseTitle' | t }}</h2>
@@ -236,6 +242,26 @@ export class AdminKeysPage implements OnInit, OnDestroy {
   }
 
   /** Aborts any run or read in progress and wipes the key from memory. */
+  /** Erases one tapped tag after the person confirms. Its sign-in is lost, so this is never automatic. */
+  async eraseOne(): Promise<void> {
+    if (!window.confirm(t('keys.eraseConfirm'))) {
+      return;
+    }
+    this.halt();
+    this.busy.set(true);
+    this.message.set(t('keys.tapToErase'));
+    const controller = new AbortController();
+    this.abort = controller;
+    try {
+      await eraseTag(controller.signal);
+      this.message.set(t('keys.erased'));
+    } catch (error) {
+      this.reportError(error, controller);
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
   private halt(): void {
     this.abort?.abort();
     this.abort = null;
