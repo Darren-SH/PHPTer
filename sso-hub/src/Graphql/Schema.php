@@ -24,6 +24,7 @@ use PHPTer\SsoHub\Flow\RegistrationFlow;
 use PHPTer\SsoHub\Flow\SiteFlow;
 use PHPTer\SsoHub\Support\AppError;
 use PHPTer\SsoHub\Support\Clock;
+use PHPTer\SsoHub\Vault\SshKeyStore;
 use PHPTer\SsoHub\Vault\VaultStore;
 use PDO;
 
@@ -80,6 +81,25 @@ final class Schema
             'fields' => [
                 'total' => Type::nonNull(Type::int()),
                 'items' => Type::nonNull(Type::listOf(Type::nonNull($vaultEntry))),
+            ],
+        ]);
+
+        $sshKey = new ObjectType([
+            'name' => 'SshKey',
+            'fields' => [
+                'id' => Type::nonNull(Type::id()),
+                'name' => Type::nonNull(Type::string()),
+                'publicKey' => Type::nonNull(Type::string()),
+                'iv' => Type::nonNull(Type::string()),
+                'ct' => Type::nonNull(Type::string()),
+            ],
+        ]);
+
+        $sshPage = new ObjectType([
+            'name' => 'SshKeyPage',
+            'fields' => [
+                'total' => Type::nonNull(Type::int()),
+                'items' => Type::nonNull(Type::listOf(Type::nonNull($sshKey))),
             ],
         ]);
 
@@ -346,6 +366,22 @@ final class Schema
                         );
                     },
                 ],
+                'sshKeys' => [
+                    'type' => Type::nonNull($sshPage),
+                    'args' => [
+                        'offset' => Type::int(),
+                        'limit' => Type::int(),
+                    ],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $userId = $this->requireSession($ctx);
+
+                        return (new SshKeyStore($this->pdo, $this->clock))->page(
+                            $userId,
+                            (int) ($args['offset'] ?? 0),
+                            (int) ($args['limit'] ?? 20),
+                        );
+                    },
+                ],
                 'adminWebsites' => [
                     'type' => Type::nonNull(Type::listOf(Type::nonNull($adminWebsite))),
                     'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
@@ -570,6 +606,38 @@ final class Schema
                     'resolve' => function (mixed $root, array $args, RequestContext $ctx): bool {
                         $userId = $this->requireSession($ctx);
                         $this->vaultCall(fn (VaultStore $v) => $v->setCheck($userId, (string) $args['iv'], (string) $args['ct']));
+
+                        return true;
+                    },
+                ],
+                'saveSshKey' => [
+                    'type' => Type::nonNull($sshKey),
+                    'args' => [
+                        'id' => Type::id(),
+                        'name' => Type::nonNull(Type::string()),
+                        'publicKey' => Type::nonNull(Type::string()),
+                        'iv' => Type::nonNull(Type::string()),
+                        'ct' => Type::nonNull(Type::string()),
+                    ],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $userId = $this->requireSession($ctx);
+
+                        return $this->sshCall(fn (SshKeyStore $s) => $s->save(
+                            $userId,
+                            isset($args['id']) ? (string) $args['id'] : null,
+                            (string) $args['name'],
+                            (string) $args['publicKey'],
+                            (string) $args['iv'],
+                            (string) $args['ct'],
+                        ));
+                    },
+                ],
+                'deleteSshKey' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'args' => ['id' => Type::nonNull(Type::id())],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): bool {
+                        $userId = $this->requireSession($ctx);
+                        $this->sshCall(fn (SshKeyStore $s) => $s->delete($userId, (string) $args['id']));
 
                         return true;
                     },
@@ -822,6 +890,15 @@ final class Schema
     }
 
     /** @template T @param callable(VaultStore): T $action @return T */
+    private function sshCall(callable $action): mixed
+    {
+        try {
+            return $action(new SshKeyStore($this->pdo, $this->clock));
+        } catch (InvalidArgumentException $e) {
+            throw new AppError('BAD_USER_INPUT', $e->getMessage());
+        }
+    }
+
     private function vaultCall(callable $action): mixed
     {
         try {

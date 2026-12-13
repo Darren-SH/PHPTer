@@ -60,7 +60,7 @@ final class MigratorTest extends TestCase
     {
         $pdo = $this->open();
 
-        $this->assertSame(['0001_baseline.sql', '0002_preloaded_keys.sql'], (new Migrator($pdo, self::REAL_MIGRATIONS))->migrate());
+        $this->assertSame(['0001_baseline.sql', '0002_preloaded_keys.sql', '0003_ssh_keys.sql'], (new Migrator($pdo, self::REAL_MIGRATIONS))->migrate());
 
         $this->assertSame('users', $pdo->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'users'")->fetchColumn());
         $row = $pdo->query("SELECT name, checksum FROM schema_migrations WHERE name = '0001_baseline.sql'")->fetch();

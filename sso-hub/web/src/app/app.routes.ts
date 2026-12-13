@@ -3,6 +3,7 @@ import { LoginPage } from './login.page';
 import { QrApprovePage } from './qr-approve.page';
 import { AdminPage } from './admin.page';
 import { VaultPage } from './vault.page';
+import { SshKeysPage } from './ssh-keys.page';
 import { AdminBackupPage } from './admin-backup.page';
 import { AdminRestorePage } from './admin-restore.page';
 import { AdminInvitePage } from './admin-invite.page';
@@ -19,6 +20,7 @@ export const routes: Routes = [
   { path: 'register/:token', component: RegisterPage },
   { path: 'admin', component: AdminPage },
   { path: 'vault', component: VaultPage },
+  { path: 'ssh-keys', component: SshKeysPage },
   { path: 'admin/backup', component: AdminBackupPage },
   { path: 'admin/restore', component: AdminRestorePage },
   { path: 'admin/invite', component: AdminInvitePage },
