@@ -34,7 +34,8 @@ interface Row { id: string; name: string; publicKey: string; iv: string; ct: str
           </p>
           @if (qr(); as q) {
             <div class="qr" role="status">
-              <a [href]="q.url" [title]="'vault.qrOpenLink' | t"><img [src]="q.dataUrl" width="220" height="220" [alt]="'vault.qrAlt' | t"></a>
+              <a [href]="q.url" class="qr-link" [title]="'vault.qrOpenLink' | t"><img [src]="q.dataUrl" width="220" height="220" [alt]="'vault.qrAlt' | t"></a>
+              <p class="hint">{{ 'vault.iphoneQrHint' | t }}</p>
               <p>{{ 'vault.qrScanHint' | t }}</p>
               <button type="button" class="secondary" (click)="cancelPhone()">{{ 'common.cancel' | t }}</button>
             </div>
@@ -119,6 +120,7 @@ interface Row { id: string; name: string; publicKey: string; iv: string; ct: str
     button.danger { background: #b3261e; color: #fff; }
     .row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
     .hint { color: #555; font-size: 0.9rem; }
+    .qr { display: grid; gap: 0.5rem; justify-items: start; }
   `],
 })
 export class SshKeysPage implements OnInit {
