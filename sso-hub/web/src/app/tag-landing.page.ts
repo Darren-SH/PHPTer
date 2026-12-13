@@ -2,7 +2,7 @@ import { Component, OnInit, inject, signal } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { messageFor } from './errors';
 import { HubApi } from './hub-api';
-import { COMPLETE_EXPECTED_SIGN_IN, EXPECTED_SIGN_IN, LoginResultData, VERIFY_TAG } from './queries';
+import { CLAIM_PRELOADED_KEY, COMPLETE_EXPECTED_SIGN_IN, EXPECTED_SIGN_IN, LoginResultData, PRELOADED_KEY_STATUS, VERIFY_TAG } from './queries';
 import { proofFromRoute, TagProof } from './tag-proof';
 import { offerTapHere } from './proxy-tap';
 import { TranslatePipe, t } from './i18n';
@@ -22,6 +22,17 @@ import { TranslatePipe, t } from './i18n';
       <h1>{{ 'landing.title' | t }}</h1>
       @if (state() === 'working') {
         <p>{{ 'landing.checking' | t }}</p>
+      } @else if (state() === 'name') {
+        <p role="status">{{ 'landing.nameIntro' | t }}</p>
+        <form (submit)="claim($event)">
+          <label>{{ 'landing.nameLabel' | t }}
+            <input name="username" required maxlength="32" [value]="name()" (input)="name.set(val($event))">
+          </label>
+          <p><button type="submit" [disabled]="busy() || !name().trim()">{{ 'landing.nameSubmit' | t }}</button></p>
+        </form>
+        @if (nameError()) {
+          <p role="alert">{{ nameError() }}</p>
+        }
       } @else if (state() === 'confirm') {
         <p role="status">{{ 'landing.confirmSite' | t: { site: siteName() } }}</p>
         <p>
@@ -50,7 +61,10 @@ export class TagLandingPage implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
 
-  readonly state = signal<'working' | 'confirm' | 'done' | 'error'>('working');
+  readonly state = signal<'working' | 'confirm' | 'name' | 'done' | 'error'>('working');
+  readonly name = signal('');
+  readonly busy = signal(false);
+  readonly nameError = signal('');
   readonly message = signal('');
   readonly closeRefused = signal(false);
   readonly siteName = signal('');
@@ -96,7 +110,56 @@ export class TagLandingPage implements OnInit {
       this.message.set(t('landing.signedInOpening', { username: data.verifyTag.user.username }));
       await this.router.navigateByUrl('/login', { replaceUrl: true });
     } catch (error) {
+      if (await this.offerPreloadedName(proof)) {
+        return;
+      }
       this.fail(messageFor(error));
+    }
+  }
+
+  val(event: Event): string {
+    return (event.target as HTMLInputElement).value;
+  }
+
+  /**
+   * A preloaded key that nobody has claimed yet: the person gives a name, which makes the account. This is decided by the
+   * tag's key on the hub, never by the device or browser.
+   */
+  private async offerPreloadedName(proof: TagProof): Promise<boolean> {
+    try {
+      const data = await this.api.request<{ preloadedKeyStatus: boolean }>(PRELOADED_KEY_STATUS, { input: proof });
+      if (!data.preloadedKeyStatus) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+    this.proof = proof;
+    this.state.set('name');
+
+    return true;
+  }
+
+  /** The first use of a preloaded key: the name creates the account, and the person then taps the tag to sign in. */
+  async claim(event: Event): Promise<void> {
+    event.preventDefault();
+    if (!this.proof) {
+      return;
+    }
+    this.busy.set(true);
+    this.nameError.set('');
+    try {
+      const data = await this.api.request<{ claimPreloadedKey: { username: string } }>(CLAIM_PRELOADED_KEY, {
+        input: this.proof,
+        username: this.name().trim(),
+      });
+      this.proof = null;
+      this.state.set('done');
+      this.message.set(t('landing.claimed', { username: data.claimPreloadedKey.username }));
+    } catch (error) {
+      this.nameError.set(messageFor(error));
+    } finally {
+      this.busy.set(false);
     }
   }
 

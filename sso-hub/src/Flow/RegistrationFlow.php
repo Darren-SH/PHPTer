@@ -253,7 +253,7 @@ final class RegistrationFlow
     }
 
     /** New tags use the first key in TAG_PEPPERS. */
-    private function currentKeyId(): string
+    public function currentKeyId(): string
     {
         return (string) array_key_first($this->peppers);
     }

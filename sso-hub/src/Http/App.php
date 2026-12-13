@@ -18,6 +18,7 @@ use GraphQL\Validator\Rules\DisableIntrospection;
 use GraphQL\Validator\Rules\QueryDepth;
 use PHPTer\SsoHub\Config;
 use PHPTer\SsoHub\Flow\LoginService;
+use PHPTer\SsoHub\Flow\PreloadFlow;
 use PHPTer\SsoHub\Flow\ProxyTapFlow;
 use PHPTer\SsoHub\Flow\QrFlow;
 use PHPTer\SsoHub\Flow\RegistrationFlow;
@@ -77,7 +78,8 @@ final class App
         DocumentValidator::addRule($disableIntrospection);
         $disableIntrospection->setEnabled($config->introspection ? 0 : DisableIntrospection::ENABLED);
         $proxy = new ProxyTapFlow($pdo, $clock, $login, $limiter);
-        $schema = (new Schema($pdo, $sessions, $login, $tagUrl, $clock, $sites, $qr, $limiter, $registration, $proxy))->build();
+        $preload = new PreloadFlow($pdo, $clock, $config->peppers);
+        $schema = (new Schema($pdo, $sessions, $login, $tagUrl, $clock, $sites, $qr, $limiter, $registration, $proxy, $preload))->build();
 
         $cookieName = $config->secureCookies ? '__Host-' . $config->cookieName : $config->cookieName;
         // The "waiting for a tag" cookie (SignInExpectation): short-lived, same host, same rules as the session cookie.

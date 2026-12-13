@@ -53,6 +53,7 @@ final class GraphqlTest extends DbTestCase
                 new RateLimiter($this->pdo, $this->clock),
             ),
             new \PHPTer\SsoHub\Flow\ProxyTapFlow($this->pdo, $this->clock, $login, new RateLimiter($this->pdo, $this->clock)),
+            new \PHPTer\SsoHub\Flow\PreloadFlow($this->pdo, $this->clock, $this->peppers()),
         );
     }
 
