@@ -18,6 +18,7 @@ final class MigrationParityTest extends TestCase
     private const TABLES = [
         'hub_sessions',
         'login_requests',
+        'preloaded_keys',
         'proxy_taps',
         'rate_limits',
         'registration_invites',
@@ -48,6 +49,8 @@ final class MigrationParityTest extends TestCase
 
     private const SQLITE_BASELINE = __DIR__ . '/../../migrations/sqlite/0001_baseline.sql';
     private const MYSQL_BASELINE = __DIR__ . '/../../migrations/mysql/0001_baseline.sql';
+    private const SQLITE_PRELOADED = __DIR__ . '/../../migrations/sqlite/0002_preloaded_keys.sql';
+    private const MYSQL_PRELOADED = __DIR__ . '/../../migrations/mysql/0002_preloaded_keys.sql';
 
     public function testBothFoldersHaveTheSameFileNames(): void
     {
@@ -70,6 +73,7 @@ final class MigrationParityTest extends TestCase
     {
         $pdo = Database::sqlite(':memory:');
         $pdo->exec((string) file_get_contents(self::SQLITE_BASELINE));
+        $pdo->exec((string) file_get_contents(self::SQLITE_PRELOADED));
 
         $tables = $pdo->query(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
@@ -111,6 +115,7 @@ final class MigrationParityTest extends TestCase
         try {
             $admin->exec("USE `{$schema}`");
             $admin->exec((string) file_get_contents(self::MYSQL_BASELINE));
+            $admin->exec((string) file_get_contents(self::MYSQL_PRELOADED));
 
             $tables = $admin->query(
                 "SELECT table_name FROM information_schema.tables WHERE table_schema = " . $admin->quote($schema)
