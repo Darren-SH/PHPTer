@@ -12,6 +12,23 @@ import { generateKey, importPrivateKey, KEY_TYPES, KeyType } from './sshkey-cryp
 import { TranslatePipe, t } from './i18n';
 
 interface Cipher { iv: string; ct: string; }
+
+/** A safe file name from a key's name: letters, digits, dot, dash and underscore only. */
+function fileName(name: string): string {
+  return name.trim().replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'ssh-key';
+}
+
+/** Saves text as a file through a temporary download link. */
+function download(name: string, text: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 /** What is sealed for each key: the private key and the notes. Name and public key are stored in plain text. */
 interface Sealed { privateKey: string; notes: string; }
 interface Row { id: string; name: string; publicKey: string; iv: string; ct: string; sealed: Sealed | null; }
@@ -85,7 +102,11 @@ interface Row { id: string; name: string; publicKey: string; iv: string; ct: str
             <h2>{{ row.name }}</h2>
             <p><strong>{{ 'ssh.publicKey' | t }}</strong></p>
             <textarea class="mono" rows="2" readonly [value]="row.publicKey"></textarea>
-            <p><button type="button" class="secondary" (click)="copyPublic(row)">{{ 'ssh.copyPublic' | t }}</button></p>
+            <p class="row">
+              <button type="button" class="secondary" (click)="copyPublic(row)">{{ 'ssh.copyPublic' | t }}</button>
+              <button type="button" class="secondary" (click)="savePublic(row)">{{ 'ssh.savePublic' | t }}</button>
+              <button type="button" class="secondary" [disabled]="busy()" (click)="savePrivate(row)">{{ 'ssh.savePrivate' | t }}</button>
+            </p>
             @if (row.sealed; as s) {
               <p><strong>{{ 'ssh.privateKey' | t }}</strong></p>
               <textarea class="mono" rows="8" readonly [value]="s.privateKey"></textarea>
@@ -312,6 +333,27 @@ export class SshKeysPage implements OnInit {
     if (error instanceof Error && error.message.startsWith('ssh.')) return t(error.message);
     if (error instanceof Error && error.name === 'NotSupportedError') return t('ssh.unsupported');
     return messageFor(error);
+  }
+
+  /** Saves the public key as <name>.pub, the way ssh-keygen names it. */
+  savePublic(row: Row): void {
+    download(`${fileName(row.name)}.pub`, row.publicKey + '\n');
+    this.message.set(t('ssh.savedFile'));
+  }
+
+  /** Decrypts the private key and saves it as <name>, with the OpenSSH private key format. */
+  async savePrivate(row: Row): Promise<void> {
+    this.message.set('');
+    this.busy.set(true);
+    try {
+      const sealed = await this.openSealed(row);
+      download(fileName(row.name), sealed.privateKey);
+      this.message.set(t('ssh.savedPrivate'));
+    } catch (error) {
+      this.message.set(this.failure(error));
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   async copyPublic(row: Row): Promise<void> {
