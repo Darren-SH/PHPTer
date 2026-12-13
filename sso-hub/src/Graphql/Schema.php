@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PHPTer\SsoHub\Graphql;
 
+use PHPTer\SsoHub\Support\Lang;
 use GraphQL\Type\Definition\InputObjectType;
 use GraphQL\Type\Definition\ObjectType;
 use GraphQL\Type\Definition\Type;
@@ -322,7 +323,7 @@ final class Schema
                         $stmt->execute([$userId]);
                         $row = $stmt->fetch();
                         if ($row === false) {
-                            throw new AppError('UNAUTHENTICATED', 'Sign in first.');
+                            throw new AppError('UNAUTHENTICATED', Lang::t('errors.signInFirst'));
                         }
 
                         return [
@@ -359,7 +360,7 @@ final class Schema
                         $requestId = (string) $args['requestId'];
                         $retryMs = $this->limiter->hit('qr-poll:' . $requestId, QrFlow::POLL_LIMIT, QrFlow::POLL_WINDOW_MS);
                         if ($retryMs !== null) {
-                            throw new AppError('RATE_LIMITED', 'Polling too fast.', ['retryAfter' => (int) ceil($retryMs / 1000)]);
+                            throw new AppError('RATE_LIMITED', Lang::t('errors.pollingTooFast'), ['retryAfter' => (int) ceil($retryMs / 1000)]);
                         }
 
                         return $this->qr->poll($requestId, (string) $args['pollToken']);
@@ -436,7 +437,7 @@ final class Schema
                     'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
                         $retryMs = $this->limiter->hit('hub-qr-start:' . $ctx->ip, 30, 60_000);
                         if ($retryMs !== null) {
-                            throw new AppError('RATE_LIMITED', 'Too many attempts. Try again shortly.', ['retryAfter' => (int) ceil($retryMs / 1000)]);
+                            throw new AppError('RATE_LIMITED', Lang::t('errors.tooManyAttempts'), ['retryAfter' => (int) ceil($retryMs / 1000)]);
                         }
 
                         return $this->qr->startHub();
@@ -639,7 +640,7 @@ final class Schema
                     'resolve' => function (mixed $root, array $args, RequestContext $ctx): bool {
                         $requestId = (string) $args['requestId'];
                         if ($this->pendingSiteName($requestId) === null) {
-                            throw new AppError('FLOW_EXPIRED', 'This sign-in link has expired. Start again from the website.');
+                            throw new AppError('FLOW_EXPIRED', Lang::t('signIn.linkExpired'));
                         }
                         $ctx->issuedExpectation = (new SignInExpectation($this->pdo, $this->clock))->create($requestId);
 
@@ -653,7 +654,7 @@ final class Schema
                         $expectation = new SignInExpectation($this->pdo, $this->clock);
                         $requestId = $expectation->requestFor($ctx->expectationToken);
                         if ($requestId === null) {
-                            throw new AppError('FLOW_EXPIRED', 'Start sign-in again from the website.');
+                            throw new AppError('FLOW_EXPIRED', Lang::t('signIn.startAgain'));
                         }
                         $redirectUrl = $this->login->completeExpectedSignIn($requestId, $this->proofFrom($args['input']), $ctx->ip);
                         $expectation->forget($ctx->expectationToken);
@@ -733,7 +734,7 @@ final class Schema
     {
         $userId = $this->sessions->userIdFor($ctx->sessionToken);
         if ($userId === null) {
-            throw new AppError('UNAUTHENTICATED', 'Sign in first.');
+            throw new AppError('UNAUTHENTICATED', Lang::t('errors.signInFirst'));
         }
 
         return $userId;
@@ -754,13 +755,13 @@ final class Schema
     {
         $userId = $this->sessions->userIdFor($ctx->sessionToken);
         if ($userId === null) {
-            throw new AppError('UNAUTHENTICATED', 'Sign in first.');
+            throw new AppError('UNAUTHENTICATED', Lang::t('errors.signInFirst'));
         }
         $stmt = $this->pdo->prepare('SELECT is_admin FROM users WHERE id = ? AND deleted_at IS NULL');
         $stmt->execute([$userId]);
         $row = $stmt->fetch();
         if ($row === false || (int) $row['is_admin'] !== 1) {
-            throw new AppError('FORBIDDEN', 'Admins only.');
+            throw new AppError('FORBIDDEN', Lang::t('errors.adminsOnly'));
         }
 
         return $userId;
@@ -783,7 +784,7 @@ final class Schema
     private function requireSite(RequestContext $ctx): string
     {
         if ($ctx->websiteId === null) {
-            throw new AppError('UNAUTHENTICATED', 'Website credentials are required.');
+            throw new AppError('UNAUTHENTICATED', Lang::t('errors.credentialsRequired'));
         }
 
         return $ctx->websiteId;

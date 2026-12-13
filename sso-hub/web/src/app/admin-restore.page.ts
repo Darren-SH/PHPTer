@@ -9,46 +9,47 @@ import { ViewerService } from './viewer';
 import { decryptBackupParts, deriveBackupKey } from './backup-crypto';
 import { keyFromRaw } from './tag-keys';
 import { ProxyQr, requestKeyByPhone } from './proxy-tap';
+import { TranslatePipe, locale, t } from './i18n';
 
 /** /admin/restore: decrypts a backup with the admin's key and unpacks it on the hub. Nothing live is replaced. */
 @Component({
   selector: 'app-admin-restore',
-  imports: [RouterLink],
+  imports: [RouterLink, TranslatePipe],
   template: `
     <section class="page">
-      <h1>Restore</h1>
-      <p><a routerLink="/admin">Admin</a> · <a routerLink="/admin/backup">Backup</a></p>
+      <h1>{{ 'restore.title' | t }}</h1>
+      <p><a routerLink="/admin">{{ 'menu.admin' | t }}</a> · <a routerLink="/admin/backup">{{ 'admin.backup' | t }}</a></p>
       @if (!viewer.viewer()?.isAdmin) {
-        <p role="alert">Admins only. <a routerLink="/login">Sign in</a></p>
+        <p role="alert">{{ 'keys.adminsOnly' | t }} <a routerLink="/login">{{ 'menu.signIn' | t }}</a></p>
       } @else {
         <div class="card">
-          <p>Choose the backup's .phpterbak file. A large backup is several parts: choose all of them together. Then tap the tag that made it, or use your phone. The hub unpacks it into its restores folder. It does not change the live database or settings.</p>
-          <input type="file" accept=".phpterbak" multiple aria-label="Backup files" (change)="files.set(asList($event))">
+          <p>{{ 'restore.chooseHint' | t }}</p>
+          <input type="file" accept=".phpterbak" multiple [attr.aria-label]="'restore.filesAria' | t" (change)="files.set(asList($event))">
           @if (files().length > 0) {
-            <p class="hint">{{ files().length }} {{ files().length === 1 ? 'file' : 'files' }} chosen.</p>
+            <p class="hint">{{ 'restore.chosen' | t: { count: files().length, noun: files().length === 1 ? ('restore.fileOne' | t) : ('restore.fileMany' | t) } }}</p>
           }
-          <button type="button" [disabled]="busy() || !files().length || !nfc" (click)="restore()">{{ busy() ? 'Working…' : 'Tap tag and restore' }}</button>
-          <button type="button" class="secondary" [disabled]="busy() || !files().length" (click)="restoreByPhone()">Use my phone instead</button>
+          <button type="button" [disabled]="busy() || !files().length || !nfc" (click)="restore()">{{ busy() ? ('backup.working' | t) : ('restore.tapAndRestore' | t) }}</button>
+          <button type="button" class="secondary" [disabled]="busy() || !files().length" (click)="restoreByPhone()">{{ 'vault.usePhone' | t }}</button>
           @if (!nfc) {
-            <p class="hint">This browser cannot read tags. Use the phone option, or a phone with NFC.</p>
+            <p class="hint">{{ 'backup.noNfc' | t }}</p>
           }
           @if (qr(); as q) {
             <div class="qr" role="status">
-              <a [href]="q.url" class="qr-link" title="Open this link on this device"><img [src]="q.dataUrl" width="220" height="220" alt="QR code: scan with your phone to tap your tag, or open the link on this device"></a>
-              <p class="hint">On an iPhone, hold your tag to the top of the phone instead. Its link opens in this browser, and this page continues.</p>
-              <p>Scan this with your phone and tap your tag. This page continues on its own.</p>
-              <button type="button" class="secondary" (click)="cancel()">Cancel</button>
+              <a [href]="q.url" class="qr-link" [title]="'vault.qrOpenLink' | t"><img [src]="q.dataUrl" width="220" height="220" [alt]="'vault.qrAlt' | t"></a>
+              <p class="hint">{{ 'vault.iphoneQrHint' | t }}</p>
+              <p>{{ 'vault.qrScanHint' | t }}</p>
+              <button type="button" class="secondary" (click)="cancel()">{{ 'common.cancel' | t }}</button>
             </div>
           }
           @if (result(); as r) {
             <div role="status">
-              <p><strong>Unpacked to</strong> <code>{{ r.folder }}</code></p>
-              <p>To restore, do this on the server (the hub keeps running until then):</p>
+              <p><strong>{{ 'restore.unpackedTo' | t }}</strong> <code>{{ r.folder }}</code></p>
+              <p>{{ 'restore.serverSteps' | t }}</p>
               <ol>
-                <li>Stop the hub's PHP service or put the site in maintenance.</li>
-                <li>Copy <code>database.sqlite</code> over the live database file (SQLITE_PATH).</li>
-                <li>Copy <code>hub.env</code> over the live settings file (HUB_ENV_FILE). Keep the tag peppers in it.</li>
-                <li>Start the hub again and sign in to check.</li>
+                <li>{{ 'restore.step1' | t }}</li>
+                <li>{{ 'restore.step2' | t: { file: 'database.sqlite', setting: 'SQLITE_PATH' } }}</li>
+                <li>{{ 'restore.step3' | t: { file: 'hub.env', setting: 'HUB_ENV_FILE' } }}</li>
+                <li>{{ 'restore.step4' | t }}</li>
               </ol>
             </div>
           }
@@ -93,7 +94,7 @@ export class AdminRestorePage implements OnInit {
     try {
       const url = await readTagUrl(this.abort!.signal);
       const proof = proofFromTagUrl(url, location.origin);
-      if (!proof) throw new Error('That tag does not belong to this sign-in service.');
+      if (!proof) throw new Error(t('errors.tagNotForService'));
       await this.runRestore(await deriveBackupKey(proof.secret));
     } catch (error) {
       if (!(error instanceof NfcCancelled)) this.message.set(messageFor(error));
@@ -116,16 +117,16 @@ export class AdminRestorePage implements OnInit {
 
   private async runRestore(key: CryptoKey): Promise<void> {
     const files = this.files();
-    if (files.length === 0) throw new Error('Choose the backup file first.');
+    if (files.length === 0) throw new Error(t('restore.chooseFirst'));
     const zip = await decryptBackupParts(key, files);
     const res = await fetch(hubUrl('backups/restore'), {
       method: 'POST',
       credentials: 'same-origin',
-      headers: { 'x-phpter-csrf': '1', 'content-type': 'application/zip' },
+      headers: { 'x-phpter-csrf': '1', 'x-phpter-locale': locale(), 'content-type': 'application/zip' },
       body: zip as BodyInit,
     });
     const body = await res.json();
-    if (!res.ok) throw new Error(body.error ?? 'The hub could not unpack the backup.');
+    if (!res.ok) throw new Error(body.error ?? t('restore.hubCouldNotUnpack'));
     this.result.set({ folder: body.folder });
   }
 

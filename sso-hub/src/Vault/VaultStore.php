@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PHPTer\SsoHub\Vault;
 
+use PHPTer\SsoHub\Support\Lang;
 use InvalidArgumentException;
 use PHPTer\SsoHub\Db\Database;
 use PHPTer\SsoHub\Support\Clock;
@@ -38,7 +39,7 @@ final class VaultStore
     {
         $this->assertCipher($iv, $ct);
         if ($this->check($userId) !== null) {
-            throw new InvalidArgumentException('This vault is already set up.');
+            throw new InvalidArgumentException(Lang::t('vault.alreadySetUp'));
         }
         $this->pdo->prepare('INSERT INTO vault_meta (user_id, check_iv, check_ct, created_at) VALUES (?, ?, ?, ?)')
             ->execute([$userId, $iv, $ct, $this->clock->nowMs()]);
@@ -81,7 +82,7 @@ final class VaultStore
         $this->pdo->beginTransaction();
         try {
             if (!$this->lockVaultMeta($userId)) {
-                throw new InvalidArgumentException('Set up the vault with your tag first.');
+                throw new InvalidArgumentException(Lang::t('vault.setUpFirst'));
             }
 
             if ($id === null) {
@@ -93,7 +94,7 @@ final class VaultStore
                 $update = $this->pdo->prepare('UPDATE vault_entries SET iv = ?, ct = ?, updated_at = ? WHERE id = ? AND user_id = ?');
                 $update->execute([$iv, $ct, $now, $id, $userId]);
                 if ($update->rowCount() !== 1) {
-                    throw new InvalidArgumentException('That entry does not exist.');
+                    throw new InvalidArgumentException(Lang::t('vault.entryMissing'));
                 }
             }
 
@@ -113,7 +114,7 @@ final class VaultStore
         $stmt = $this->pdo->prepare('DELETE FROM vault_entries WHERE id = ? AND user_id = ?');
         $stmt->execute([$id, $userId]);
         if ($stmt->rowCount() !== 1) {
-            throw new InvalidArgumentException('That entry does not exist.');
+            throw new InvalidArgumentException(Lang::t('vault.entryMissing'));
         }
     }
 
@@ -135,7 +136,7 @@ final class VaultStore
     private function assertCipher(string $iv, string $ct): void
     {
         if (!preg_match('/\A[A-Za-z0-9_-]{16}\z/', $iv) || !preg_match('/\A[A-Za-z0-9_-]{8,16000}\z/', $ct)) {
-            throw new InvalidArgumentException('The encrypted data is not in the expected form.');
+            throw new InvalidArgumentException(Lang::t('vault.badData'));
         }
     }
 }

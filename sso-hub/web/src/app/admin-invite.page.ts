@@ -4,30 +4,31 @@ import { messageFor } from './errors';
 import { HubApi } from './hub-api';
 import { CREATE_HUB_INVITE } from './queries';
 import { ViewerService } from './viewer';
+import { TranslatePipe, t } from './i18n';
 
 /** /admin/invite: makes a registration link for a new hub account. Save it to a blank tag, then tap that tag to finish. */
 @Component({
   selector: 'app-admin-invite',
-  imports: [RouterLink],
+  imports: [RouterLink, TranslatePipe],
   template: `
     <section class="page">
-      <h1>Create invite</h1>
-      <p><a routerLink="/admin">Admin</a></p>
+      <h1>{{ 'admin.createInvite' | t }}</h1>
+      <p><a routerLink="/admin">{{ 'menu.admin' | t }}</a></p>
       @if (!viewer.viewer()?.isAdmin) {
-        <p role="alert">Admins only. <a routerLink="/login">Sign in</a></p>
+        <p role="alert">{{ 'keys.adminsOnly' | t }} <a routerLink="/login">{{ 'menu.signIn' | t }}</a></p>
       } @else {
         <form class="card" (submit)="create($event)">
-          <label>Username for the new account
+          <label>{{ 'invite.usernameLabel' | t }}
             <input name="username" required maxlength="64" [value]="username()" (input)="username.set(val($event))">
           </label>
-          <button type="submit" [disabled]="busy() || !username().trim()">Create invite</button>
+          <button type="submit" [disabled]="busy() || !username().trim()">{{ 'admin.createInvite' | t }}</button>
         </form>
 
         @if (link(); as l) {
           <div class="card" role="status">
-            <p><strong>Registration link for {{ l.username }}</strong> (valid until {{ l.expiresAt }}, one use):</p>
+            <p><strong>{{ 'invite.linkFor' | t: { username: l.username } }}</strong> {{ 'invite.validUntil' | t: { date: l.expiresAt } }}</p>
             <p><code class="url">{{ l.url }}</code></p>
-            <p>Save it to a blank NFC tag, then tap that tag on an Android phone to finish.</p>
+            <p>{{ 'invite.saveHint' | t }}</p>
           </div>
         }
       }

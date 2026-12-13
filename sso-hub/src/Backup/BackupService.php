@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PHPTer\SsoHub\Backup;
 
+use PHPTer\SsoHub\Support\Lang;
 use RuntimeException;
 use PHPTer\SsoHub\Auth\SessionService;
 use PHPTer\SsoHub\Support\AppError;
@@ -53,7 +54,7 @@ final class BackupService
             return self::DEFAULT_PART_BYTES;
         }
         if (!ctype_digit($raw) || (int) $raw < self::MIN_PART_BYTES || (int) $raw > self::MAX_PART_BYTES) {
-            throw new AppError('BAD_USER_INPUT', 'BACKUP_PART_BYTES must be a whole number of bytes between 1024 and 268435456.');
+            throw new AppError('BAD_USER_INPUT', Lang::t('backup.partBytesInvalid'));
         }
 
         return (int) $raw;
@@ -64,13 +65,13 @@ final class BackupService
     {
         $userId = $this->sessions->userIdFor($token);
         if ($userId === null) {
-            throw new AppError('UNAUTHENTICATED', 'Sign in first.');
+            throw new AppError('UNAUTHENTICATED', Lang::t('errors.signInFirst'));
         }
         $stmt = $this->pdo->prepare('SELECT is_admin FROM users WHERE id = ? AND deleted_at IS NULL');
         $stmt->execute([$userId]);
         $row = $stmt->fetch();
         if ($row === false || (int) $row['is_admin'] !== 1) {
-            throw new AppError('FORBIDDEN', 'Admins only.');
+            throw new AppError('FORBIDDEN', Lang::t('errors.adminsOnly'));
         }
 
         return $userId;
@@ -93,7 +94,7 @@ final class BackupService
         $path = $this->pathFor($id);
         $handle = is_file($path) ? @fopen($path, 'rb') : false;
         if ($handle === false) {
-            throw new AppError('BAD_USER_INPUT', 'That backup does not exist or was already downloaded.');
+            throw new AppError('BAD_USER_INPUT', Lang::t('backup.notFound'));
         }
         unlink($path);
 
@@ -111,7 +112,7 @@ final class BackupService
         $path = $this->dir . '/' . Uuid7::generate() . '.upload.zip';
         $out = fopen($path, 'wb');
         if ($out === false) {
-            throw new RuntimeException('Could not receive the backup.');
+            throw new RuntimeException(Lang::t('backup.receiveFailed'));
         }
         chmod($path, 0600);
         try {
@@ -120,7 +121,7 @@ final class BackupService
                 $piece = $body->read(65536);
                 $size += strlen($piece);
                 if ($size > self::MAX_UPLOAD_BYTES) {
-                    throw new AppError('BAD_USER_INPUT', 'That backup is too large.');
+                    throw new AppError('BAD_USER_INPUT', Lang::t('backup.tooLarge'));
                 }
                 fwrite($out, $piece);
             }
@@ -146,19 +147,19 @@ final class BackupService
     {
         $zip = new ZipArchive();
         if ($zip->open($path) !== true) {
-            throw new AppError('BAD_USER_INPUT', 'That is not a backup file.');
+            throw new AppError('BAD_USER_INPUT', Lang::t('backup.notBackupFile'));
         }
         try {
             $manifest = $zip->getFromName('manifest.json');
             $meta = is_string($manifest) ? json_decode($manifest, true) : null;
             if (!is_array($meta) || ($meta['format'] ?? null) !== self::FORMAT || !Uuid7::isValid((string) ($meta['id'] ?? ''))) {
-                throw new AppError('BAD_USER_INPUT', 'The backup has an unknown format.');
+                throw new AppError('BAD_USER_INPUT', Lang::t('backup.unknownFormat'));
             }
             $id = (string) $meta['id'];
             $this->ensureDir($this->restoresDir);
             $folder = $this->restoresDir . '/' . $id;
             if (file_exists($folder)) {
-                throw new AppError('BAD_USER_INPUT', 'This backup was already unpacked.');
+                throw new AppError('BAD_USER_INPUT', Lang::t('backup.alreadyUnpacked'));
             }
             mkdir($folder, 0700);
             try {
@@ -182,14 +183,14 @@ final class BackupService
     {
         $in = $zip->getStream($name);
         if ($in === false) {
-            throw new AppError('BAD_USER_INPUT', 'The backup is missing its database or settings.');
+            throw new AppError('BAD_USER_INPUT', Lang::t('backup.missingParts'));
         }
         $target = $folder . '/' . $name;
         $out = fopen($target, 'wb');
         chmod($target, 0600);
         try {
             if (stream_copy_to_stream($in, $out) === false) {
-                throw new AppError('BAD_USER_INPUT', 'The backup could not be unpacked.');
+                throw new AppError('BAD_USER_INPUT', Lang::t('backup.unpackFailed'));
             }
         } finally {
             fclose($in);
@@ -207,14 +208,14 @@ final class BackupService
     {
         $head = file_get_contents($path, false, null, 0, strlen(self::SQLITE_HEADER));
         if ($head !== self::SQLITE_HEADER) {
-            throw new AppError('BAD_USER_INPUT', 'The backup is missing its database or settings.');
+            throw new AppError('BAD_USER_INPUT', Lang::t('backup.missingParts'));
         }
         $pdo = new PDO('sqlite:' . $path, options: [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
         $ok = $pdo->query('PRAGMA integrity_check')->fetchColumn();
         $hasUsers = $pdo->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'users'")->fetchColumn();
         $pdo = null;
         if ($ok !== 'ok' || $hasUsers === false) {
-            throw new AppError('BAD_USER_INPUT', 'The backup database failed its check.');
+            throw new AppError('BAD_USER_INPUT', Lang::t('backup.databaseCheckFailed'));
         }
     }
 
@@ -229,13 +230,13 @@ final class BackupService
     private function writeArchive(string $id): string
     {
         if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') {
-            throw new RuntimeException('MySQL backups are not supported in this release. Back up the MySQL database with its own tools, such as mysqldump.');
+            throw new RuntimeException(Lang::t('backup.mysqlUnsupported'));
         }
         if (!class_exists(ZipArchive::class)) {
-            throw new RuntimeException('The PHP zip extension is required for backups.');
+            throw new RuntimeException(Lang::t('backup.zipRequired'));
         }
         if (!is_file($this->envFile)) {
-            throw new RuntimeException('The settings file (HUB_ENV_FILE) was not found, so the backup cannot include it.');
+            throw new RuntimeException(Lang::t('backup.settingsMissing'));
         }
         $this->ensureDir($this->dir);
 
@@ -245,7 +246,7 @@ final class BackupService
         $zip = new ZipArchive();
         if ($zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
             unlink($snapshot);
-            throw new RuntimeException('Could not create the backup file.');
+            throw new RuntimeException(Lang::t('backup.createFailed'));
         }
         $zip->addFile($snapshot, 'database.sqlite');
         $zip->addFromString('hub.env', (string) file_get_contents($this->envFile));
@@ -265,7 +266,7 @@ final class BackupService
     private function pathFor(string $id): string
     {
         if (!Uuid7::isValid($id)) {
-            throw new AppError('BAD_USER_INPUT', 'Not a backup id.');
+            throw new AppError('BAD_USER_INPUT', Lang::t('backup.notAnId'));
         }
 
         return $this->dir . '/' . $id . '.zip';
@@ -274,7 +275,7 @@ final class BackupService
     private function ensureDir(string $dir): void
     {
         if (!is_dir($dir) && !mkdir($dir, 0700, true) && !is_dir($dir)) {
-            throw new RuntimeException('Could not create the folder: ' . $dir);
+            throw new RuntimeException(Lang::t('backup.folderFailed', ['path' => $dir]));
         }
     }
 }

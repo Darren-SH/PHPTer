@@ -1,5 +1,6 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { messageFor } from './errors';
+import { TranslatePipe, t } from './i18n';
 import { HubApi } from './hub-api';
 import { ADD_WEBSITE, ADMIN_DATA, DELETE_WEBSITE, SET_USER_ADMIN, SET_WEBSITE_CAN_CREATE, SET_WEBSITE_ENABLED, SET_WEBSITE_RETURN_URLS, SET_WEBSITE_HOME_URL, SET_WEBSITE_START_URL } from './queries';
 
@@ -9,44 +10,45 @@ interface AdminUser { id: string; username: string; websiteName: string | null; 
 /** /admin: websites and accounts. Only hub administrators get the data (the server checks). */
 @Component({
   selector: 'app-admin',
+  imports: [TranslatePipe],
   template: `
     <section class="wide">
-      <h1>Hub admin</h1>
-      <p><a href="admin/invite">Create invite</a> · <a href="admin/backup">Backup</a> · <a href="admin/restore">Restore</a> · <a href="admin/keys">Keys</a></p>
+      <h1>{{ 'admin.title' | t }}</h1>
+      <p><a href="admin/invite">{{ 'admin.createInvite' | t }}</a> · <a href="admin/backup">{{ 'admin.backup' | t }}</a> · <a href="admin/restore">{{ 'admin.restore' | t }}</a> · <a href="admin/keys">{{ 'admin.keys' | t }}</a></p>
       @if (loading()) {
-        <p>Loading…</p>
+        <p>{{ 'common.loading' | t }}</p>
       } @else if (denied()) {
         <p role="alert">{{ message() }}</p>
-        <p><a href="login">Back to sign in</a></p>
+        <p><a href="login">{{ 'admin.backToSignIn' | t }}</a></p>
       } @else {
         @if (message()) {
           <p class="message" role="status">{{ message() }}</p>
         }
 
-        <h2>Add a website</h2>
+        <h2>{{ 'admin.addWebsite' | t }}</h2>
         <form class="add" (submit)="addSite($event)">
-          <label>Name <input name="name" required maxlength="100" [value]="newName()" (input)="newName.set(val($event))"></label>
-          <label>Return URLs (optional, one per line)
+          <label>{{ 'admin.fieldName' | t }} <input name="name" required maxlength="100" [value]="newName()" (input)="newName.set(val($event))"></label>
+          <label>{{ 'admin.returnUrlsLabel' | t }}
             <textarea name="returnUrls" rows="3" [value]="newUrls()" (input)="newUrls.set(val($event))"></textarea>
           </label>
-          <label>Sign-in start URL (optional, adds a button on the hub home page)
+          <label>{{ 'admin.startUrlLabel' | t }}
             <input name="startUrl" type="url" [value]="newStartUrl()" (input)="newStartUrl.set(val($event))" placeholder="https://your-site.example/login.php">
           </label>
-          <label class="check"><input type="checkbox" [checked]="newCanCreate()" (change)="newCanCreate.set(checked($event))"> May create users</label>
-          <button type="submit" [disabled]="adding()">Add website</button>
+          <label class="check"><input type="checkbox" [checked]="newCanCreate()" (change)="newCanCreate.set(checked($event))"> {{ 'admin.mayCreateUsers' | t }}</label>
+          <button type="submit" [disabled]="adding()">{{ 'admin.addWebsiteButton' | t }}</button>
         </form>
         @if (created(); as c) {
           <div class="created" role="status">
-            <p><strong>Website added.</strong> Save this as the website's <code>.env</code> file. The secret is not shown again.</p>
-            <pre class="env" aria-label="The website's .env file">{{ envText(c) }}</pre>
-            <button type="button" class="secondary" (click)="copyEnv(c)">{{ copied() ? 'Copied' : 'Copy .env' }}</button>
-            <button type="button" class="secondary" (click)="created.set(null)">Done</button>
+            <p><strong>{{ 'admin.websiteAdded' | t }}</strong> {{ 'admin.saveEnvHint' | t: { file: '.env' } }}</p>
+            <pre class="env" [attr.aria-label]="'admin.envFileAria' | t">{{ envText(c) }}</pre>
+            <button type="button" class="secondary" (click)="copyEnv(c)">{{ copied() ? ('admin.copied' | t) : ('admin.copyEnv' | t) }}</button>
+            <button type="button" class="secondary" (click)="created.set(null)">{{ 'admin.done' | t }}</button>
           </div>
         }
 
-        <h2>Websites</h2>
+        <h2>{{ 'admin.websites' | t }}</h2>
         <table>
-          <thead><tr><th>Name</th><th>ID</th><th>Return URLs</th><th>Status</th><th>Can create users</th><th></th></tr></thead>
+          <thead><tr><th>{{ 'admin.fieldName' | t }}</th><th>{{ 'admin.colId' | t }}</th><th>{{ 'admin.colReturnUrls' | t }}</th><th>{{ 'admin.colStatus' | t }}</th><th>{{ 'admin.colCanCreate' | t }}</th><th></th></tr></thead>
           <tbody>
             @for (site of websites(); track site.id) {
               <tr>
@@ -54,43 +56,43 @@ interface AdminUser { id: string; username: string; websiteName: string | null; 
                 <td class="id">{{ site.id }}</td>
                 <td>
                   @if (editing() === site.id) {
-                    <textarea class="urls" rows="3" [value]="editUrls()" (input)="editUrls.set(val($event))" aria-label="Return URLs, one per line"></textarea>
+                    <textarea class="urls" rows="3" [value]="editUrls()" (input)="editUrls.set(val($event))" [attr.aria-label]="'admin.returnUrlsAria' | t"></textarea>
                     <div class="row-actions">
-                      <input class="start" type="url" aria-label="Sign-in start URL" placeholder="Sign-in start URL (optional)" [value]="editStartUrl()" (input)="editStartUrl.set(val($event))">
-                      <input class="start" type="url" aria-label="Website home page" placeholder="Website home page (optional)" [value]="editHomeUrl()" (input)="editHomeUrl.set(val($event))">
-                      <button type="button" (click)="saveUrls(site)">Save</button>
-                      <button type="button" class="secondary" (click)="editing.set('')">Cancel</button>
+                      <input class="start" type="url" [attr.aria-label]="'admin.startUrlAria' | t" [placeholder]="'admin.startUrlPlaceholder' | t" [value]="editStartUrl()" (input)="editStartUrl.set(val($event))">
+                      <input class="start" type="url" [attr.aria-label]="'admin.homeUrlAria' | t" [placeholder]="'admin.homeUrlPlaceholder' | t" [value]="editHomeUrl()" (input)="editHomeUrl.set(val($event))">
+                      <button type="button" (click)="saveUrls(site)">{{ 'common.save' | t }}</button>
+                      <button type="button" class="secondary" (click)="editing.set('')">{{ 'common.cancel' | t }}</button>
                     </div>
                   } @else {
                     @for (url of site.returnUrls; track url) {
                       <div class="url">{{ url }}</div>
                     }
                     @if (site.startUrl) {
-                      <div class="url">Start: {{ site.startUrl }}</div>
+                      <div class="url">{{ 'admin.startLabel' | t }} {{ site.startUrl }}</div>
                     }
                     @if (site.homeUrl) {
-                      <div class="url">Home: {{ site.homeUrl }}</div>
+                      <div class="url">{{ 'admin.homeLabel' | t }} {{ site.homeUrl }}</div>
                     }
-                    <button type="button" class="secondary" (click)="startEdit(site)">Edit URLs</button>
+                    <button type="button" class="secondary" (click)="startEdit(site)">{{ 'admin.editUrls' | t }}</button>
                   }
                 </td>
-                <td><button type="button" [class.secondary]="!site.disabled" (click)="toggleEnabled(site)">{{ site.disabled ? 'Disabled — enable' : 'Active — disable' }}</button></td>
-                <td><button type="button" class="secondary" (click)="toggleCanCreate(site)">{{ site.canCreateUsers ? 'Yes — remove' : 'No — allow' }}</button></td>
-                <td><button type="button" class="danger" (click)="deleteSite(site)">Delete</button></td>
+                <td><button type="button" [class.secondary]="!site.disabled" (click)="toggleEnabled(site)">{{ site.disabled ? ('admin.disabledEnable' | t) : ('admin.activeDisable' | t) }}</button></td>
+                <td><button type="button" class="secondary" (click)="toggleCanCreate(site)">{{ site.canCreateUsers ? ('admin.yesRemove' | t) : ('admin.noAllow' | t) }}</button></td>
+                <td><button type="button" class="danger" (click)="deleteSite(site)">{{ 'common.delete' | t }}</button></td>
               </tr>
             }
           </tbody>
         </table>
 
-        <h2>Accounts</h2>
+        <h2>{{ 'admin.accounts' | t }}</h2>
         <table>
-          <thead><tr><th>Username</th><th>Website</th><th>Admin</th></tr></thead>
+          <thead><tr><th>{{ 'admin.colUsername' | t }}</th><th>{{ 'admin.colWebsite' | t }}</th><th>{{ 'admin.colAdmin' | t }}</th></tr></thead>
           <tbody>
             @for (user of users(); track user.id) {
               <tr>
                 <td>{{ user.username }}</td>
                 <td>{{ user.websiteName ?? '—' }}</td>
-                <td><button type="button" class="secondary" (click)="toggleAdmin(user)">{{ user.isAdmin ? 'Admin — remove' : 'Make admin' }}</button></td>
+                <td><button type="button" class="secondary" (click)="toggleAdmin(user)">{{ user.isAdmin ? ('admin.adminRemove' | t) : ('admin.makeAdmin' | t) }}</button></td>
               </tr>
             }
           </tbody>
@@ -220,7 +222,7 @@ export class AdminPage implements OnInit {
   }
 
   async deleteSite(site: AdminWebsite): Promise<void> {
-    if (!confirm(`Delete ${site.name} (${site.id})? This cannot be undone. A website with users or sign-ins cannot be deleted; disable it instead.`)) {
+    if (!confirm(t('admin.confirmDelete', { name: site.name, id: site.id }))) {
       return;
     }
     await this.change(DELETE_WEBSITE, { id: site.id });
@@ -235,7 +237,7 @@ export class AdminPage implements OnInit {
     try {
       await this.api.request(query, variables);
       await this.load();
-      this.message.set('Saved.');
+      this.message.set(t('admin.saved'));
     } catch (error) {
       this.message.set(messageFor(error));
     }

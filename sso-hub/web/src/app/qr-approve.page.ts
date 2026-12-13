@@ -5,6 +5,7 @@ import { HubApi } from './hub-api';
 import { APPROVE_QR_LOGIN, LOGIN_REQUEST_WITH_CODE } from './queries';
 import { NfcCancelled, nfcSupported, readTagUrl } from './nfc';
 import { proofFromTagUrl } from './tag-proof';
+import { TranslatePipe, t } from './i18n';
 
 /**
  * /a/:id, opened by scanning the QR code on a computer (design §6.3).
@@ -12,25 +13,26 @@ import { proofFromTagUrl } from './tag-proof';
  */
 @Component({
   selector: 'app-qr-approve',
+  imports: [TranslatePipe],
   template: `
     <section class="card">
       @if (loading()) {
-        <p>Loading…</p>
+        <p>{{ 'common.loading' | t }}</p>
       } @else if (!nfc) {
-        <h1>Approve sign-in</h1>
-        <p>Approving needs Chrome on Android, because the tag is read in the page.</p>
+        <h1>{{ 'qr.approveTitle' | t }}</h1>
+        <p>{{ 'qr.needsAndroid' | t }}</p>
       } @else if (done()) {
-        <h1>Approved</h1>
-        <p role="status">You can return to your computer.</p>
+        <h1>{{ 'qr.approved' | t }}</h1>
+        <p role="status">{{ 'qr.returnToComputer' | t }}</p>
       } @else if (siteName()) {
-        <h1>Sign in to {{ siteName() }} on your computer?</h1>
-        <p>Check that this code matches the one on your computer:</p>
+        <h1>{{ 'qr.confirmTitle' | t: { site: siteName() ?? '' } }}</h1>
+        <p>{{ 'qr.checkCode' | t }}</p>
         <p class="code">{{ checkCode() }}</p>
         @if (busy()) {
-          <p>Hold your tag against the back of the phone…</p>
-          <button type="button" class="secondary" (click)="cancel()">Cancel</button>
+          <p>{{ 'login.holdAgainstPhone' | t }}</p>
+          <button type="button" class="secondary" (click)="cancel()">{{ 'common.cancel' | t }}</button>
         } @else {
-          <button type="button" (click)="approve()">Approve with my tag</button>
+          <button type="button" (click)="approve()">{{ 'qr.approveButton' | t }}</button>
         }
       }
       @if (message()) {
@@ -67,9 +69,9 @@ export class QrApprovePage implements OnInit, OnDestroy {
       }>(LOGIN_REQUEST_WITH_CODE, { id: this.requestId });
       const info = data.loginRequest;
       if (!info || info.status !== 'pending' || !info.checkCode) {
-        this.message.set('This sign-in link has expired or was already used. Start again on your computer.');
+        this.message.set(t('qr.expired'));
       } else {
-        this.siteName.set(info.siteName ?? 'the SSO');
+        this.siteName.set(info.siteName ?? t('qr.theSso'));
         this.checkCode.set(info.checkCode);
       }
     } catch (error) {
@@ -90,7 +92,7 @@ export class QrApprovePage implements OnInit, OnDestroy {
       const url = await readTagUrl(this.abort.signal);
       const proof = proofFromTagUrl(url, location.origin);
       if (!proof) {
-        throw new Error('That tag does not belong to this sign-in service.');
+        throw new Error(t('errors.tagNotForService'));
       }
       await this.api.request(APPROVE_QR_LOGIN, { id: this.requestId, input: proof });
       this.done.set(true);

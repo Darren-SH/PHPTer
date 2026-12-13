@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PHPTer\SsoHub\Flow;
 
+use PHPTer\SsoHub\Support\Lang;
 use InvalidArgumentException;
 use PHPTer\SsoHub\Auth\RateLimiter;
 use PHPTer\SsoHub\Support\AppError;
@@ -34,11 +35,11 @@ final class ProxyTapFlow
     public function start(string $userId, string $purpose): string
     {
         if (!in_array($purpose, self::PURPOSES, true)) {
-            throw new AppError('BAD_USER_INPUT', 'Unknown purpose.');
+            throw new AppError('BAD_USER_INPUT', Lang::t('proxyTap.unknownPurpose'));
         }
         $retryMs = $this->limiter->hit('proxy-start:' . $userId, 30, 60_000);
         if ($retryMs !== null) {
-            throw new AppError('RATE_LIMITED', 'Too many requests. Try again shortly.', ['retryAfter' => (int) ceil($retryMs / 1000)]);
+            throw new AppError('RATE_LIMITED', Lang::t('errors.tooManyRequests'), ['retryAfter' => (int) ceil($retryMs / 1000)]);
         }
         $now = $this->clock->nowMs();
         $id = Tokens::random(16);
@@ -54,7 +55,7 @@ final class ProxyTapFlow
     {
         $row = $this->load($id);
         if ($row === null || $this->closed($row)) {
-            throw new AppError('FLOW_EXPIRED', 'This request has expired or was already used. Start again on your computer.');
+            throw new AppError('FLOW_EXPIRED', Lang::t('proxyTap.expiredOnComputer'));
         }
 
         return (string) $row['purpose'];
@@ -68,21 +69,21 @@ final class ProxyTapFlow
     public function complete(string $id, array $proof, string $blob, string $ip): void
     {
         if (preg_match(self::BLOB, $blob) !== 1) {
-            throw new AppError('BAD_USER_INPUT', 'The phone sent an unexpected result.');
+            throw new AppError('BAD_USER_INPUT', Lang::t('proxyTap.unexpectedResult'));
         }
         $userId = $this->login->verifyTagOnly($proof, $ip);
 
         $row = $this->load($id);
         if ($row === null || $this->closed($row) || $row['blob'] !== null) {
-            throw new AppError('FLOW_EXPIRED', 'This request has expired or was already used. Start again on your computer.');
+            throw new AppError('FLOW_EXPIRED', Lang::t('proxyTap.expiredOnComputer'));
         }
         if ((string) $row['user_id'] !== $userId) {
-            throw new AppError('FORBIDDEN', 'That tag is not for this request.');
+            throw new AppError('FORBIDDEN', Lang::t('signIn.wrongTag'));
         }
         $stmt = $this->pdo->prepare('UPDATE proxy_taps SET blob = ? WHERE id = ? AND blob IS NULL AND used_at IS NULL');
         $stmt->execute([$blob, $id]);
         if ($stmt->rowCount() !== 1) {
-            throw new AppError('FLOW_EXPIRED', 'This request has expired or was already used. Start again on your computer.');
+            throw new AppError('FLOW_EXPIRED', Lang::t('proxyTap.expiredOnComputer'));
         }
     }
 
@@ -93,7 +94,7 @@ final class ProxyTapFlow
     {
         $row = $this->load($id);
         if ($row === null || (string) $row['user_id'] !== $userId || $this->closed($row)) {
-            throw new AppError('FLOW_EXPIRED', 'This request has expired or was already used. Start again.');
+            throw new AppError('FLOW_EXPIRED', Lang::t('proxyTap.expired'));
         }
         if ($row['blob'] === null) {
             return null;
@@ -101,7 +102,7 @@ final class ProxyTapFlow
         $stmt = $this->pdo->prepare('UPDATE proxy_taps SET used_at = ?, blob = NULL WHERE id = ? AND used_at IS NULL AND blob IS NOT NULL');
         $stmt->execute([$this->clock->nowMs(), $id]);
         if ($stmt->rowCount() !== 1) {
-            throw new AppError('FLOW_EXPIRED', 'This request has expired or was already used. Start again.');
+            throw new AppError('FLOW_EXPIRED', Lang::t('proxyTap.expired'));
         }
 
         return (string) $row['blob'];

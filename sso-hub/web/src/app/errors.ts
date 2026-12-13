@@ -1,19 +1,23 @@
 import { HubError } from './hub-api';
+import { t } from './i18n';
 
-/** Turns a hub error into text for the user. Tag failures never say why (design §7). */
+/**
+ * Turns a hub error into text for the user. Tag failures never say why (design §7).
+ * Known codes use the web app's own text; any other hub error already arrives translated by the hub.
+ */
 export function messageFor(error: unknown): string {
   if (error instanceof HubError) {
     switch (error.code) {
       case 'AUTH_FAILED':
-        return 'That tag was not recognised for an active account.';
+        return t('errors.authFailed');
       case 'RATE_LIMITED':
-        return `Too many attempts. Try again in ${error.retryAfter ?? 60} seconds.`;
+        return t('errors.rateLimited', { seconds: error.retryAfter ?? 60 });
       case 'FLOW_EXPIRED':
-        return 'This sign-in link has expired or was already used. Start again from the website.';
+        return t('errors.flowExpired');
       case 'FORBIDDEN':
-        return 'This website cannot sign people in right now.';
+        return t('errors.websiteCannotSignIn');
       case 'UNAUTHENTICATED':
-        return 'Please tap your tag to sign in.';
+        return t('errors.tapToSignIn');
       default:
         return error.message;
     }
@@ -22,5 +26,5 @@ export function messageFor(error: unknown): string {
     return error.message;
   }
 
-  return 'Something went wrong. Try again.';
+  return t('errors.generic');
 }

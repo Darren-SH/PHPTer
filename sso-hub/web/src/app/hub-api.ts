@@ -1,3 +1,4 @@
+import { locale, t } from './i18n';
 import { Injectable } from '@angular/core';
 
 /** An error from the hub's GraphQL API. `code` is one of the codes in design §7. */
@@ -21,11 +22,11 @@ export class HubApi {
     const response = await fetch('graphql', {
       method: 'POST',
       credentials: 'same-origin',
-      headers: { 'content-type': 'application/json', 'x-phpter-csrf': '1' },
+      headers: { 'content-type': 'application/json', 'x-phpter-csrf': '1', 'x-phpter-locale': locale() },
       body: JSON.stringify({ query, variables }),
     });
     if (!response.ok) {
-      throw new HubError('HTTP_' + response.status, 'The request failed. Try again.');
+      throw new HubError('HTTP_' + response.status, t('errors.requestFailed'));
     }
     const json = (await response.json()) as {
       data?: T;

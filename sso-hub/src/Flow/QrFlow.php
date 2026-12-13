@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PHPTer\SsoHub\Flow;
 
+use PHPTer\SsoHub\Support\Lang;
 use PHPTer\SsoHub\Support\AppError;
 use PHPTer\SsoHub\Support\Clock;
 use PHPTer\SsoHub\Support\Tokens;
@@ -59,7 +60,7 @@ final class QrFlow
         $now = $this->clock->nowMs();
         $row = $this->load($requestId);
         if ($row === null || $row['status'] !== 'pending' || (int) $row['expires_at'] <= $now) {
-            throw new AppError('FLOW_EXPIRED', 'This sign-in link has expired or was already used.');
+            throw new AppError('FLOW_EXPIRED', Lang::t('signIn.linkExpiredOrUsed'));
         }
 
         $pollToken = Tokens::random();
@@ -92,14 +93,14 @@ final class QrFlow
         $now = $this->clock->nowMs();
         $row = $this->load($requestId);
         if ($row === null || $row['method'] !== 'qr' || $row['status'] !== 'pending' || (int) $row['expires_at'] <= $now) {
-            throw new AppError('FLOW_EXPIRED', 'This sign-in link has expired or was already used.');
+            throw new AppError('FLOW_EXPIRED', Lang::t('signIn.linkExpiredOrUsed'));
         }
         if ($row['website_id'] !== null) {
             $site = $this->pdo->prepare('SELECT deleted_at FROM websites WHERE id = ?');
             $site->execute([$row['website_id']]);
             $deletedAt = $site->fetchColumn();
             if ($deletedAt === false || $deletedAt !== null) {
-                throw new AppError('FORBIDDEN', 'This website cannot sign people in.');
+                throw new AppError('FORBIDDEN', Lang::t('signIn.websiteCannot'));
             }
         }
 
@@ -109,7 +110,7 @@ final class QrFlow
         );
         $update->execute([$userId, $now, $requestId]);
         if ($update->rowCount() !== 1) {
-            throw new AppError('FLOW_EXPIRED', 'This sign-in link has already been used.');
+            throw new AppError('FLOW_EXPIRED', Lang::t('signIn.linkUsed'));
         }
     }
 
@@ -123,7 +124,7 @@ final class QrFlow
     {
         $row = $this->load($requestId);
         if ($row === null || $row['poll_token_hash'] === null || !hash_equals((string) $row['poll_token_hash'], Tokens::hash($pollToken))) {
-            throw new AppError('FLOW_EXPIRED', 'This sign-in link is not valid.');
+            throw new AppError('FLOW_EXPIRED', Lang::t('signIn.linkInvalid'));
         }
 
         $now = $this->clock->nowMs();
@@ -167,7 +168,7 @@ final class QrFlow
         $row = $this->load($requestId);
         if ($row === null || $row['website_id'] !== null || $row['poll_token_hash'] === null
             || !hash_equals((string) $row['poll_token_hash'], Tokens::hash($pollToken))) {
-            throw new AppError('FLOW_EXPIRED', 'This sign-in link is not valid.');
+            throw new AppError('FLOW_EXPIRED', Lang::t('signIn.linkInvalid'));
         }
 
         $claim = $this->pdo->prepare(
@@ -175,7 +176,7 @@ final class QrFlow
         );
         $claim->execute([$requestId]);
         if ($claim->rowCount() !== 1) {
-            throw new AppError('FLOW_EXPIRED', 'This sign-in link has already been used.');
+            throw new AppError('FLOW_EXPIRED', Lang::t('signIn.linkUsed'));
         }
 
         return (string) $row['user_id'];

@@ -25,9 +25,11 @@ use PHPTer\SsoHub\Flow\SiteFlow;
 use PHPTer\SsoHub\Graphql\RequestContext;
 use PHPTer\SsoHub\Graphql\Schema;
 use PHPTer\SsoHub\Support\Clock;
+use PHPTer\SsoHub\Support\Lang;
 use PDO;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
+use Psr\Http\Server\RequestHandlerInterface;
 use Slim\App as SlimApp;
 use Slim\Factory\AppFactory;
 use Slim\Psr7\Response as Psr7Response;
@@ -84,6 +86,12 @@ final class App
         $maxAge = $config->sessionHours * 3600;
 
         $app = AppFactory::create();
+        // The language for this request: every message the hub returns is looked up in that locale.
+        $app->add(static function (Request $request, RequestHandlerInterface $handler): Response {
+            Lang::fromRequest($request);
+
+            return $handler->handle($request);
+        });
         if ($config->basePath() !== '') {
             $app->setBasePath($config->basePath());
         }

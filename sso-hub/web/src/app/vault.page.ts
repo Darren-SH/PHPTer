@@ -6,6 +6,7 @@ import { NfcCancelled, nfcSupported, readTagUrl } from './nfc';
 import { DELETE_VAULT_ENTRY, SAVE_VAULT_ENTRY, SET_VAULT_CHECK, VAULT_CHECK, VAULT_ENTRIES } from './queries';
 import { proofFromTagUrl } from './tag-proof';
 import { ViewerService } from './viewer';
+import { TranslatePipe, t } from './i18n';
 import { ProxyQr, requestKeyByPhone } from './proxy-tap';
 import { keyFromRaw } from './tag-keys';
 import {
@@ -22,90 +23,90 @@ const PAGE_SIZE = 10;
 /** /vault: passwords stored encrypted. The key comes from the tag, so the server never sees a password. */
 @Component({
   selector: 'app-vault',
-  imports: [RouterLink],
+  imports: [RouterLink, TranslatePipe],
   template: `
     <section class="vault">
-      <h1>Passwords</h1>
+      <h1>{{ 'menu.passwords' | t }}</h1>
       @if (message()) {
         <p class="message" role="status">{{ message() }}</p>
       }
 
       @if (!viewer.viewer()) {
-        <p>Sign in to use your passwords. <a routerLink="/login">Sign in</a></p>
+        <p>{{ 'vault.signInFirst' | t }} <a routerLink="/login">{{ 'menu.signIn' | t }}</a></p>
       } @else if (!key()) {
         @if (check() === undefined) {
-          <p>Loading…</p>
+          <p>{{ 'common.loading' | t }}</p>
         } @else {
           <div class="card">
             @if (check() === null) {
-              <h2>Set up your password vault</h2>
-              <p>Tap your tag to set the key for this vault. The same tag unlocks it later.</p>
+              <h2>{{ 'vault.setupTitle' | t }}</h2>
+              <p>{{ 'vault.setupText' | t }}</p>
             } @else {
-              <h2>Unlock your passwords</h2>
-              <p>Tap your tag to unlock.</p>
+              <h2>{{ 'vault.unlockTitle' | t }}</h2>
+              <p>{{ 'vault.unlockText' | t }}</p>
             }
-            <button type="button" [disabled]="busy() || !nfc" (click)="unlockWithTag()">{{ busy() ? 'Waiting for tag…' : 'Tap tag' }}</button>
+            <button type="button" [disabled]="busy() || !nfc" (click)="unlockWithTag()">{{ busy() ? ('vault.waitingForTag' | t) : ('vault.tapTag' | t) }}</button>
             @if (nfc) {
-              <button type="button" class="secondary" [disabled]="busy()" (click)="unlockByPhone()">Use my phone instead</button>
+              <button type="button" class="secondary" [disabled]="busy()" (click)="unlockByPhone()">{{ 'vault.usePhone' | t }}</button>
             } @else {
-              <p class="hint">This browser cannot read tags, such as Safari on an iPhone. Press the button below, then hold your tag to the top of your phone within five minutes. Nothing is read until you press it.</p>
-              <button type="button" [disabled]="busy()" (click)="unlockByPhone()">{{ busy() ? 'Waiting for tag…' : 'Unlock with my tag on my phone' }}</button>
+              <p class="hint">{{ 'vault.noNfc' | t }}</p>
+              <button type="button" [disabled]="busy()" (click)="unlockByPhone()">{{ busy() ? ('vault.waitingForTag' | t) : ('vault.unlockOnPhone' | t) }}</button>
             }
             @if (qr(); as q) {
               <div class="qr" role="status">
-                <a [href]="q.url" class="qr-link" title="Open this link on this device"><img [src]="q.dataUrl" width="220" height="220" alt="QR code: scan with your phone to tap your tag, or open the link on this device"></a>
-              <p class="hint">On an iPhone, hold your tag to the top of the phone instead. Its link opens in this browser, and this page continues.</p>
-                <p>Scan this with your phone and tap your tag. This page continues on its own.</p>
-                <button type="button" class="secondary" (click)="cancelPhone()">Cancel</button>
+                <a [href]="q.url" class="qr-link" [title]="'vault.qrOpenLink' | t"><img [src]="q.dataUrl" width="220" height="220" [alt]="'vault.qrAlt' | t"></a>
+                <p class="hint">{{ 'vault.iphoneQrHint' | t }}</p>
+                <p>{{ 'vault.qrScanHint' | t }}</p>
+                <button type="button" class="secondary" (click)="cancelPhone()">{{ 'common.cancel' | t }}</button>
               </div>
             }
           </div>
         }
       } @else {
         <div class="toolbar">
-          <button type="button" (click)="startAdd()">Add password</button>
-          <button type="button" class="secondary" (click)="lock()">Lock</button>
+          <button type="button" (click)="startAdd()">{{ 'vault.addPassword' | t }}</button>
+          <button type="button" class="secondary" (click)="lock()">{{ 'vault.lock' | t }}</button>
         </div>
 
         @if (editing(); as ed) {
           <form class="card edit" (submit)="save($event)">
-            <h2>{{ ed.id ? 'Edit password' : 'New password' }}</h2>
-            <label>Title <input name="title" required maxlength="200" [value]="ed.secret.title" (input)="setField('title', val($event))"></label>
-            <label>Username <input name="username" maxlength="300" [value]="ed.secret.username" (input)="setField('username', val($event))"></label>
-            <label>Password <input name="password" type="text" autocomplete="off" maxlength="2000" [value]="ed.secret.password" (input)="setField('password', val($event))"></label>
-            <label>Notes <textarea name="notes" rows="2" maxlength="4000" [value]="ed.secret.notes" (input)="setField('notes', val($event))"></textarea></label>
+            <h2>{{ ed.id ? ('vault.editPassword' | t) : ('vault.newPassword' | t) }}</h2>
+            <label>{{ 'vault.fieldTitle' | t }} <input name="title" required maxlength="200" [value]="ed.secret.title" (input)="setField('title', val($event))"></label>
+            <label>{{ 'vault.fieldUsername' | t }} <input name="username" maxlength="300" [value]="ed.secret.username" (input)="setField('username', val($event))"></label>
+            <label>{{ 'vault.fieldPassword' | t }} <input name="password" type="text" autocomplete="off" maxlength="2000" [value]="ed.secret.password" (input)="setField('password', val($event))"></label>
+            <label>{{ 'vault.fieldNotes' | t }} <textarea name="notes" rows="2" maxlength="4000" [value]="ed.secret.notes" (input)="setField('notes', val($event))"></textarea></label>
             <div class="toolbar">
-              <button type="submit" [disabled]="busy()">Save</button>
-              <button type="button" class="secondary" (click)="editing.set(null)">Cancel</button>
+              <button type="submit" [disabled]="busy()">{{ 'common.save' | t }}</button>
+              <button type="button" class="secondary" (click)="editing.set(null)">{{ 'common.cancel' | t }}</button>
             </div>
           </form>
         }
 
         @if (loading()) {
-          <p>Loading…</p>
+          <p>{{ 'common.loading' | t }}</p>
         } @else if (rows().length === 0) {
-          <p>No passwords yet.</p>
+          <p>{{ 'vault.noPasswords' | t }}</p>
         } @else {
           <div class="table-wrap">
             <table>
               <thead>
-                <tr><th>Title</th><th>Username</th><th>Password</th><th></th></tr>
+                <tr><th>{{ 'vault.fieldTitle' | t }}</th><th>{{ 'vault.fieldUsername' | t }}</th><th>{{ 'vault.fieldPassword' | t }}</th><th></th></tr>
               </thead>
               <tbody>
                 @for (row of rows(); track row.id) {
                   <tr>
-                    <td data-label="Title">{{ row.secret?.title ?? '(could not decrypt)' }}</td>
-                    <td data-label="Username">{{ row.secret?.username }}</td>
-                    <td data-label="Password">
+                    <td [attr.data-label]="'vault.fieldTitle' | t">{{ row.secret?.title ?? ('vault.undecryptable' | t) }}</td>
+                    <td [attr.data-label]="'vault.fieldUsername' | t">{{ row.secret?.username }}</td>
+                    <td [attr.data-label]="'vault.fieldPassword' | t">
                       @if (row.secret) {
                         <span class="pw">{{ row.showPassword ? row.secret.password : '••••••••' }}</span>
-                        <button type="button" class="secondary small" (click)="togglePassword(row.id)">{{ row.showPassword ? 'Hide' : 'Show' }}</button>
+                        <button type="button" class="secondary small" (click)="togglePassword(row.id)">{{ row.showPassword ? ('vault.hide' | t) : ('vault.show' | t) }}</button>
                       }
                     </td>
                     <td class="actions" data-label="">
                       @if (row.secret) {
-                        <button type="button" class="secondary small" (click)="startEdit(row)">Edit</button>
-                        <button type="button" class="secondary small" (click)="remove(row)">Delete</button>
+                        <button type="button" class="secondary small" (click)="startEdit(row)">{{ 'common.edit' | t }}</button>
+                        <button type="button" class="secondary small" (click)="remove(row)">{{ 'common.delete' | t }}</button>
                       }
                     </td>
                   </tr>
@@ -113,10 +114,10 @@ const PAGE_SIZE = 10;
               </tbody>
             </table>
           </div>
-          <nav class="pager" aria-label="Pages">
-            <button type="button" class="secondary" [disabled]="page() === 0" (click)="go(page() - 1)">Previous</button>
-            <span>Page {{ page() + 1 }} of {{ pageCount() }}</span>
-            <button type="button" class="secondary" [disabled]="page() + 1 >= pageCount()" (click)="go(page() + 1)">Next</button>
+          <nav class="pager" [attr.aria-label]="'vault.pages' | t">
+            <button type="button" class="secondary" [disabled]="page() === 0" (click)="go(page() - 1)">{{ 'common.previous' | t }}</button>
+            <span>{{ 'vault.pageOf' | t: { page: page() + 1, count: pageCount() } }}</span>
+            <button type="button" class="secondary" [disabled]="page() + 1 >= pageCount()" (click)="go(page() + 1)">{{ 'common.next' | t }}</button>
           </nav>
         }
       }
@@ -225,7 +226,7 @@ export class VaultPage implements OnInit, OnDestroy {
     try {
       const url = await readTagUrl(this.abort.signal);
       const proof = proofFromTagUrl(url, location.origin);
-      if (!proof) throw new Error('That tag does not belong to this sign-in service.');
+      if (!proof) throw new Error(t('errors.tagNotForService'));
       await this.unlock(await deriveVaultKey(proof.secret));
     } catch (error) {
       if (!(error instanceof NfcCancelled)) this.message.set(messageFor(error));
@@ -243,7 +244,7 @@ export class VaultPage implements OnInit, OnDestroy {
       check = made;
       this.check.set(made);
     } else if (check && !(await keyMatchesCheck(key, check))) {
-      throw new Error('That tag or those words do not open this vault.');
+      throw new Error(t('vault.wrongKey'));
     }
     this.key.set(key);
     this.page.set(0);
@@ -315,7 +316,7 @@ export class VaultPage implements OnInit, OnDestroy {
       const sealed = await encryptText(key, JSON.stringify(ed.secret));
       await this.api.request(SAVE_VAULT_ENTRY, { id: ed.id || null, iv: sealed.iv, ct: sealed.ct });
       this.editing.set(null);
-      this.message.set('Saved.');
+      this.message.set(t('vault.saved'));
       await this.loadPage();
     } catch (error) {
       this.message.set(messageFor(error));
@@ -325,7 +326,7 @@ export class VaultPage implements OnInit, OnDestroy {
   }
 
   async remove(row: Row): Promise<void> {
-    if (!confirm(`Delete "${row.secret?.title}"?`)) return;
+    if (!confirm(t('vault.confirmDelete', { title: row.secret?.title ?? '' }))) return;
     try {
       await this.api.request(DELETE_VAULT_ENTRY, { id: row.id });
       await this.loadPage();

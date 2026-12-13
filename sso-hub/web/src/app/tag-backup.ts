@@ -6,6 +6,7 @@ import { BIP39_WORDS } from './bip39-words';
 import { proofFromRoute } from './tag-proof';
 import type { TagProof } from './tag-proof';
 import { b64uDecode, b64uEncode } from './vault-crypto';
+import { t } from './i18n';
 
 const MAGIC = 0x4e;
 const WORD_INDEX = new Map(BIP39_WORDS.map((w, i) => [w, i]));
@@ -52,7 +53,7 @@ export async function tagToWords(proof: TagProof): Promise<string[]> {
   const secret = b64uDecode(proof.secret);
   const keyId = new TextEncoder().encode(proof.keyId);
   if (keyId.length !== 2 || secret.length < 1 || secret.length > 0xffff) {
-    throw new Error('This tag key cannot be backed up.');
+    throw new Error(t('backup.cannotBackUp'));
   }
   const body = new Uint8Array([MAGIC, proof.formatVersion, keyId[0], keyId[1], secret.length >> 8, secret.length & 0xff, ...secret]);
   const sum = await checksum(body);
@@ -62,28 +63,28 @@ export async function tagToWords(proof: TagProof): Promise<string[]> {
 
 /** Words -> tag proof. Throws with a plain message if a word is unknown or the checksum fails. */
 export async function wordsToTag(text: string): Promise<TagProof> {
-  const tokens = text.toLowerCase().split(/[\s,]+/).filter((t) => t !== '' && !/^\d+\.?$/.test(t));
-  if (tokens.length < 4) throw new Error('Enter the backup words.');
-  tokens.forEach((t, i) => {
-    if (!WORD_INDEX.has(t)) throw new Error(`Word ${i + 1} ("${t}") is not a backup word. Check the spelling.`);
+  const tokens = text.toLowerCase().split(/[\s,]+/).filter((token) => token !== '' && !/^\d+\.?$/.test(token));
+  if (tokens.length < 4) throw new Error(t('backup.enterWords'));
+  tokens.forEach((word, i) => {
+    if (!WORD_INDEX.has(word)) throw new Error(t('backup.badWord', { number: i + 1, word }));
   });
 
   const bytes = unpack(tokens);
-  if (bytes.length < 7 || bytes[0] !== MAGIC) throw new Error('These words are not a tag backup.');
+  if (bytes.length < 7 || bytes[0] !== MAGIC) throw new Error(t('backup.notABackup'));
   const length = (bytes[4] << 8) | bytes[5];
   const bodyEnd = 6 + length;
-  if (bytes.length < bodyEnd + 2) throw new Error('The backup is incomplete. Enter all the words.');
+  if (bytes.length < bodyEnd + 2) throw new Error(t('backup.incomplete'));
 
   const body = bytes.slice(0, bodyEnd);
   const sum = await checksum(body);
   if (sum[0] !== bytes[bodyEnd] || sum[1] !== bytes[bodyEnd + 1]) {
-    throw new Error('One of the words is wrong or out of order. Check the list and try again.');
+    throw new Error(t('backup.wrongOrder'));
   }
 
   const formatVersion = bytes[1];
   const keyId = new TextDecoder().decode(bytes.slice(2, 4));
   const proof = proofFromRoute(`${formatVersion}${keyId}`, b64uEncode(bytes.slice(6, bodyEnd)));
-  if (!proof) throw new Error('The backup has an unexpected format.');
+  if (!proof) throw new Error(t('backup.unexpectedFormat'));
 
   return proof;
 }

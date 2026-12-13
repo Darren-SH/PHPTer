@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PHPTer\SsoHub\Flow;
 
+use PHPTer\SsoHub\Support\Lang;
 use PHPTer\SsoHub\Auth\RateLimiter;
 use PHPTer\SsoHub\Auth\SessionService;
 use PHPTer\SsoHub\Auth\TagVerifier;
@@ -41,7 +42,7 @@ final class LoginService
     {
         $retryMs = $this->limiter->hit('tag-ip:' . $ip, self::TAG_LIMIT_PER_IP, self::TAG_WINDOW_MS);
         if ($retryMs !== null) {
-            throw new AppError('RATE_LIMITED', 'Too many attempts. Try again shortly.', [
+            throw new AppError('RATE_LIMITED', Lang::t('errors.tooManyAttempts'), [
                 'retryAfter' => (int) ceil($retryMs / 1000),
             ]);
         }
@@ -72,7 +73,7 @@ final class LoginService
     {
         $retryMs = $this->limiter->hit('tag-ip:' . $ip, self::TAG_LIMIT_PER_IP, self::TAG_WINDOW_MS);
         if ($retryMs !== null) {
-            throw new AppError('RATE_LIMITED', 'Too many attempts. Try again shortly.', [
+            throw new AppError('RATE_LIMITED', Lang::t('errors.tooManyAttempts'), [
                 'retryAfter' => (int) ceil($retryMs / 1000),
             ]);
         }
@@ -96,10 +97,10 @@ final class LoginService
         $stmt->execute([$requestId]);
         $websiteId = $stmt->fetchColumn();
         if ($websiteId === false) {
-            throw new AppError('FLOW_EXPIRED', 'This sign-in link has expired. Start again from the website.');
+            throw new AppError('FLOW_EXPIRED', Lang::t('signIn.linkExpired'));
         }
         if (!$home->useOpen($userId, (string) $websiteId)) {
-            throw new AppError('FORBIDDEN', 'Tap your tag to continue.');
+            throw new AppError('FORBIDDEN', Lang::t('signIn.tapToContinue'));
         }
 
         return $this->approve($requestId, $userId);
@@ -131,11 +132,11 @@ final class LoginService
         $now = $this->clock->nowMs();
 
         if ($row === false || $row['status'] !== 'pending' || (int) $row['expires_at'] <= $now) {
-            throw new AppError('FLOW_EXPIRED', 'This sign-in link has expired. Start again from the website.');
+            throw new AppError('FLOW_EXPIRED', Lang::t('signIn.linkExpired'));
         }
         $allowed = json_decode((string) $row['return_urls'], true);
         if ($row['website_deleted'] !== null || !is_array($allowed) || !in_array($row['return_url'], $allowed, true)) {
-            throw new AppError('FORBIDDEN', 'This website cannot sign people in.');
+            throw new AppError('FORBIDDEN', Lang::t('signIn.websiteCannot'));
         }
 
         $code = Tokens::random();
@@ -145,7 +146,7 @@ final class LoginService
         );
         $update->execute([$userId, Tokens::hash($code), $now, $requestId]);
         if ($update->rowCount() !== 1) {
-            throw new AppError('FLOW_EXPIRED', 'This sign-in link has already been used.');
+            throw new AppError('FLOW_EXPIRED', Lang::t('signIn.linkUsed'));
         }
         // Someone who signs in to a website belongs to it, so the hub home page can list it.
         $this->addMembership($userId, (string) $row['website_id'], $now);

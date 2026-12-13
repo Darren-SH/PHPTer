@@ -9,35 +9,36 @@ import { ViewerService } from './viewer';
 import { encryptBackupParts, deriveBackupKey } from './backup-crypto';
 import { keyFromRaw } from './tag-keys';
 import { ProxyQr, requestKeyByPhone } from './proxy-tap';
+import { TranslatePipe, locale, t } from './i18n';
 
 /** /admin/backup: makes a backup on the hub, then encrypts it with the admin's key and downloads it. */
 @Component({
   selector: 'app-admin-backup',
-  imports: [RouterLink],
+  imports: [RouterLink, TranslatePipe],
   template: `
     <section class="page">
-      <h1>Backup</h1>
-      <p><a routerLink="/admin">Admin</a> · <a routerLink="/admin/restore">Restore</a></p>
+      <h1>{{ 'backup.adminTitle' | t }}</h1>
+      <p><a routerLink="/admin">{{ 'menu.admin' | t }}</a> · <a routerLink="/admin/restore">{{ 'admin.restore' | t }}</a></p>
       @if (!viewer.viewer()?.isAdmin) {
-        <p role="alert">Admins only. <a routerLink="/login">Sign in</a></p>
+        <p role="alert">{{ 'keys.adminsOnly' | t }} <a routerLink="/login">{{ 'menu.signIn' | t }}</a></p>
       } @else {
         <div class="card">
-          <p>The backup holds the database and the hub's settings (including the tag peppers). The file is encrypted with the key from your tag, and the hub never sees that key. Keep the file and the tag together: you need that tag to restore.</p>
-          <button type="button" [disabled]="busy() || !nfc" (click)="createBackup()">{{ busy() ? 'Working…' : 'Tap tag and create backup' }}</button>
-          <button type="button" class="secondary" [disabled]="busy()" (click)="createByPhone()">Use my phone instead</button>
+          <p>{{ 'backup.adminNote' | t }}</p>
+          <button type="button" [disabled]="busy() || !nfc" (click)="createBackup()">{{ busy() ? ('backup.working' | t) : ('backup.tapAndCreate' | t) }}</button>
+          <button type="button" class="secondary" [disabled]="busy()" (click)="createByPhone()">{{ 'vault.usePhone' | t }}</button>
           @if (!nfc) {
-            <p class="hint">This browser cannot read tags. Use the phone option, or a phone with NFC.</p>
+            <p class="hint">{{ 'backup.noNfc' | t }}</p>
           }
           @if (qr(); as q) {
             <div class="qr" role="status">
-              <a [href]="q.url" class="qr-link" title="Open this link on this device"><img [src]="q.dataUrl" width="220" height="220" alt="QR code: scan with your phone to tap your tag, or open the link on this device"></a>
-              <p class="hint">On an iPhone, hold your tag to the top of the phone instead. Its link opens in this browser, and this page continues.</p>
-              <p>Scan this with your phone and tap your tag. This page continues on its own.</p>
-              <button type="button" class="secondary" (click)="cancel()">Cancel</button>
+              <a [href]="q.url" class="qr-link" [title]="'vault.qrOpenLink' | t"><img [src]="q.dataUrl" width="220" height="220" [alt]="'vault.qrAlt' | t"></a>
+              <p class="hint">{{ 'vault.iphoneQrHint' | t }}</p>
+              <p>{{ 'vault.qrScanHint' | t }}</p>
+              <button type="button" class="secondary" (click)="cancel()">{{ 'common.cancel' | t }}</button>
             </div>
           }
           @if (done(); as d) {
-            <p role="status">Backup {{ d }} downloaded. It is encrypted to your tag.</p>
+            <p role="status">{{ 'backup.downloaded' | t: { name: d } }}</p>
           }
         </div>
       }
@@ -80,7 +81,7 @@ export class AdminBackupPage implements OnInit {
     try {
       const url = await readTagUrl(this.abort!.signal);
       const proof = proofFromTagUrl(url, location.origin);
-      if (!proof) throw new Error('That tag does not belong to this sign-in service.');
+      if (!proof) throw new Error(t('errors.tagNotForService'));
       await this.runBackup(await deriveBackupKey(proof.secret));
     } catch (error) {
       if (!(error instanceof NfcCancelled)) this.message.set(messageFor(error));
@@ -103,13 +104,13 @@ export class AdminBackupPage implements OnInit {
   }
 
   private async runBackup(key: CryptoKey): Promise<void> {
-    const made = await fetch(hubUrl('backups'), { method: 'POST', credentials: 'same-origin', headers: { 'x-phpter-csrf': '1' } });
+    const made = await fetch(hubUrl('backups'), { method: 'POST', credentials: 'same-origin', headers: { 'x-phpter-csrf': '1', 'x-phpter-locale': locale() } });
     const madeBody = await made.json();
-    if (!made.ok) throw new Error(madeBody.error ?? 'The hub could not make a backup.');
+    if (!made.ok) throw new Error(madeBody.error ?? t('backup.hubCouldNotMake'));
     const id: string = madeBody.id;
 
-    const got = await fetch(hubUrl(`backups/${id}`), { credentials: 'same-origin', headers: { 'x-phpter-csrf': '1' } });
-    if (!got.ok) throw new Error('The backup could not be downloaded.');
+    const got = await fetch(hubUrl(`backups/${id}`), { credentials: 'same-origin', headers: { 'x-phpter-csrf': '1', 'x-phpter-locale': locale() } });
+    if (!got.ok) throw new Error(t('backup.couldNotDownload'));
     const partBytes: number = madeBody.partBytes;
     const parts = await encryptBackupParts(key, await got.blob(), partBytes);
     const names: string[] = [];
@@ -124,7 +125,7 @@ export class AdminBackupPage implements OnInit {
       URL.revokeObjectURL(link.href);
       names.push(name);
     }
-    this.done.set(names.length === 1 ? names[0] : `${names.length} parts: ${names.join(', ')}. Keep them together`);
+    this.done.set(names.length === 1 ? names[0] : t('backup.partsDone', { count: names.length, names: names.join(', ') }));
   }
 
   private start(): void {

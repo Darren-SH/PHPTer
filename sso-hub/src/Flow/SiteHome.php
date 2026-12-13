@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PHPTer\SsoHub\Flow;
 
+use PHPTer\SsoHub\Support\Lang;
 use PHPTer\SsoHub\Support\AppError;
 use PHPTer\SsoHub\Support\Clock;
 use PHPTer\SsoHub\Support\Tokens;
@@ -49,11 +50,11 @@ final class SiteHome
     {
         $now = $this->clock->nowMs();
         if ($sessionCreatedAt === null || $sessionCreatedAt < $now - self::OPEN_WINDOW_MS) {
-            throw new AppError('FORBIDDEN', 'Tap your tag to open this website.');
+            throw new AppError('FORBIDDEN', Lang::t('signIn.tapToOpen'));
         }
         $site = array_values(array_filter($this->sites($userId), static fn (array $s): bool => $s['id'] === $websiteId));
         if ($site === []) {
-            throw new AppError('FORBIDDEN', 'This website is not available to you.');
+            throw new AppError('FORBIDDEN', Lang::t('signIn.siteUnavailable'));
         }
 
         $this->pdo->prepare('INSERT INTO site_opens (id, user_id, website_id, expires_at, used_at) VALUES (?, ?, ?, ?, NULL)')

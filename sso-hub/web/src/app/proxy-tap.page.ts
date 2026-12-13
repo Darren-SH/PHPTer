@@ -7,29 +7,30 @@ import { proofFromTagUrl } from './tag-proof';
 import { completeOnPhone } from './proxy-tap';
 import { rawKeyFromTag } from './tag-keys';
 import { PROXY_TAP_INFO } from './queries';
+import { TranslatePipe, t } from './i18n';
 
 /** /p/:id on the phone: taps the tag so the computer that showed the QR code can continue. */
 @Component({
   selector: 'app-proxy-tap',
-  imports: [RouterLink],
+  imports: [RouterLink, TranslatePipe],
   template: `
     <section class="page">
-      <h1>Tap for your computer</h1>
+      <h1>{{ 'proxy.title' | t }}</h1>
       @if (!hasKey) {
-        <p role="alert">This link is incomplete. Scan the QR code on your computer again.</p>
+        <p role="alert">{{ 'proxy.incomplete' | t }}</p>
       } @else if (done()) {
-        <p role="status">Done. Go back to your computer. It will continue on its own.</p>
+        <p role="status">{{ 'proxy.done' | t }}</p>
       } @else {
-        <p>Hold your tag to the phone to finish {{ purposeText() }} on your computer.</p>
+        <p>{{ 'proxy.finish' | t: { purpose: purposeText() } }}</p>
         @if (!nfc) {
-          <p class="hint">This phone cannot read tags in the browser. Use a phone with NFC.</p>
+          <p class="hint">{{ 'proxy.noNfc' | t }}</p>
         }
-        <button type="button" [disabled]="busy() || !nfc" (click)="tap()">{{ busy() ? 'Waiting for tag…' : 'Tap tag' }}</button>
+        <button type="button" [disabled]="busy() || !nfc" (click)="tap()">{{ busy() ? ('common.waitingForTag' | t) : ('common.tapTag' | t) }}</button>
       }
       @if (message()) {
         <p role="alert">{{ message() }}</p>
       }
-      <p><a routerLink="/login">Sign in on this phone</a></p>
+      <p><a routerLink="/login">{{ 'proxy.signInHere' | t }}</a></p>
     </section>
   `,
   styles: [`
@@ -46,7 +47,7 @@ export class ProxyTapPage implements OnInit {
   readonly busy = signal(false);
   readonly done = signal(false);
   readonly message = signal('');
-  readonly purposeText = signal('this');
+  readonly purposeText = signal(t('proxy.purposeDefault'));
   hasKey = false;
   private id = '';
   private k = '';
@@ -60,7 +61,7 @@ export class ProxyTapPage implements OnInit {
     if (this.hasKey) {
       try {
         const info = await this.api.request<{ proxyTapInfo: string }>(PROXY_TAP_INFO, { id: this.id });
-        this.purposeText.set(info.proxyTapInfo === 'vault' ? 'your passwords' : 'the backup');
+        this.purposeText.set(info.proxyTapInfo === 'vault' ? t('proxy.purposeVault') : t('proxy.purposeBackup'));
       } catch (error) {
         this.message.set(messageFor(error));
         this.hasKey = false;
@@ -75,7 +76,7 @@ export class ProxyTapPage implements OnInit {
     try {
       const url = await readTagUrl(abort.signal);
       const proof = proofFromTagUrl(url, location.origin);
-      if (!proof) throw new Error('That tag does not belong to this sign-in service.');
+      if (!proof) throw new Error(t('errors.tagNotForService'));
       await completeOnPhone(this.api, this.id, this.k, { formatVersion: proof.formatVersion, keyId: proof.keyId, secret: proof.secret }, rawKeyFromTag);
       this.done.set(true);
     } catch (error) {

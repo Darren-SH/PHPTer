@@ -5,6 +5,7 @@ import { NfcCancelled, RawTagDump, nfcSupported, readRawTag, readTag, writeEachT
 import { proofFromTagUrl } from './tag-proof';
 import { tagToWords, wordsToTag } from './tag-backup';
 import { ViewerService } from './viewer';
+import { TranslatePipe, t } from './i18n';
 
 /**
  * /admin/keys: copy one key onto many blank tags, show a key's backup words, and write a key from backup words.
@@ -12,62 +13,62 @@ import { ViewerService } from './viewer';
  */
 @Component({
   selector: 'app-admin-keys',
-  imports: [RouterLink],
+  imports: [RouterLink, TranslatePipe],
   template: `
     <section class="card">
-      <h1>Keys</h1>
-      <p><a routerLink="/admin">← Admin</a></p>
+      <h1>{{ 'admin.keys' | t }}</h1>
+      <p><a routerLink="/admin">{{ 'keys.backToAdmin' | t }}</a></p>
 
       @if (!viewer.viewer()?.isAdmin) {
-        <p>Only hub administrators can manage keys.</p>
+        <p>{{ 'keys.adminsOnly' | t }}</p>
       } @else if (!nfc) {
-        <p>Key management needs Chrome on an Android phone (Web NFC).</p>
+        <p>{{ 'keys.needsNfc' | t }}</p>
       } @else {
-        <h2>Copy a key</h2>
-        <p>Tap the key tag once. Then tap each blank tag: each one is written with the same key. Press Stop when you are done.</p>
+        <h2>{{ 'keys.copyTitle' | t }}</h2>
+        <p>{{ 'keys.copyHint' | t }}</p>
         <div class="row">
           @if (running() === 'copy') {
-            <button type="button" class="danger" (click)="stop()">Stop</button>
-            <span role="status">{{ copied() }} copied</span>
+            <button type="button" class="danger" (click)="stop()">{{ 'keys.stop' | t }}</button>
+            <span role="status">{{ 'keys.copiedCount' | t: { count: copied() } }}</span>
           } @else {
-            <button type="button" [disabled]="busy()" (click)="startCopy()">Start copying</button>
+            <button type="button" [disabled]="busy()" (click)="startCopy()">{{ 'keys.startCopying' | t }}</button>
           }
         </div>
 
-        <h2>See backup phrase</h2>
-        <p>Tap a key tag to show its backup words. Write them down in order.</p>
+        <h2>{{ 'keys.phraseTitle' | t }}</h2>
+        <p>{{ 'keys.phraseHint' | t }}</p>
         <div class="row">
-          <button type="button" class="secondary" [disabled]="busy() || running() !== null" (click)="seePhrase()">See backup phrase</button>
+          <button type="button" class="secondary" [disabled]="busy() || running() !== null" (click)="seePhrase()">{{ 'keys.phraseTitle' | t }}</button>
           @if (phrase()) {
-            <button type="button" class="secondary" (click)="clearPhrase()">Clear</button>
+            <button type="button" class="secondary" (click)="clearPhrase()">{{ 'common.clear' | t }}</button>
           }
         </div>
         @if (phrase()) {
-          <textarea class="words" rows="6" readonly aria-label="Backup phrase">{{ phrase() }}</textarea>
+          <textarea class="words" rows="6" readonly [attr.aria-label]="'keys.phraseAria' | t">{{ phrase() }}</textarea>
         }
 
-        <h2>Create key from backup</h2>
-        <p>Paste the backup words in order. Then tap each blank tag: each one is written with that key. Press Stop when you are done. Stop clears the words from the page.</p>
-        <textarea rows="6" aria-label="Backup words to create a key from" [value]="words()" (input)="words.set(val($event))" [disabled]="running() !== null"></textarea>
+        <h2>{{ 'keys.createTitle' | t }}</h2>
+        <p>{{ 'keys.createHint' | t }}</p>
+        <textarea rows="6" [attr.aria-label]="'keys.createAria' | t" [value]="words()" (input)="words.set(val($event))" [disabled]="running() !== null"></textarea>
         <div class="row">
           @if (running() === 'create') {
-            <button type="button" class="danger" (click)="stop()">Stop</button>
-            <span role="status">{{ copied() }} written</span>
+            <button type="button" class="danger" (click)="stop()">{{ 'keys.stop' | t }}</button>
+            <span role="status">{{ 'keys.writtenCount' | t: { count: copied() } }}</span>
           } @else {
-            <button type="button" [disabled]="busy() || running() !== null" (click)="createFromWords()">Create key from backup</button>
+            <button type="button" [disabled]="busy() || running() !== null" (click)="createFromWords()">{{ 'keys.createTitle' | t }}</button>
           }
         </div>
 
-        <h2>Raw tag data</h2>
-        <p>Tap a tag to show every record on it, with the payload bytes in full, for debugging. <strong>This includes the tag's key.</strong> Do not share it.</p>
+        <h2>{{ 'keys.rawTitle' | t }}</h2>
+        <p>{{ 'keys.rawHint' | t }} <strong>{{ 'keys.rawKeyWarning' | t }}</strong> {{ 'keys.rawShare' | t }}</p>
         <div class="row">
-          <button type="button" class="secondary" [disabled]="busy() || running() !== null" (click)="rawData()">Raw data</button>
+          <button type="button" class="secondary" [disabled]="busy() || running() !== null" (click)="rawData()">{{ 'keys.rawButton' | t }}</button>
           @if (raw()) {
-            <button type="button" class="secondary" (click)="clearRaw()">Clear</button>
+            <button type="button" class="secondary" (click)="clearRaw()">{{ 'common.clear' | t }}</button>
           }
         </div>
         @if (raw()) {
-          <textarea class="words" rows="16" readonly aria-label="Raw tag data">{{ raw() }}</textarea>
+          <textarea class="words" rows="16" readonly [attr.aria-label]="'keys.rawTitle' | t">{{ raw() }}</textarea>
         }
 
         @if (message()) {
@@ -122,18 +123,18 @@ export class AdminKeysPage implements OnInit, OnDestroy {
   async startCopy(): Promise<void> {
     this.halt();
     this.busy.set(true);
-    this.message.set('Tap the key tag you want to copy.');
+    this.message.set(t('keys.tapToCopy'));
     const controller = new AbortController();
     this.abort = controller;
     try {
       const tag = await readTag(controller.signal);
       if (!proofFromTagUrl(tag.url, location.origin)) {
-        throw new Error('That tag is not a key for this hub.');
+        throw new Error(t('keys.notAKey'));
       }
       this.key = tag.url;
       this.copied.set(0);
       this.running.set('copy');
-      this.message.set('Key loaded. Tap a blank tag to copy it.');
+      this.message.set(t('keys.loaded'));
       this.write(tag.url, controller, tag.serial);
     } catch (error) {
       this.reportError(error, controller);
@@ -145,17 +146,17 @@ export class AdminKeysPage implements OnInit, OnDestroy {
   async seePhrase(): Promise<void> {
     this.halt();
     this.busy.set(true);
-    this.message.set('Tap the key tag to show its backup words.');
+    this.message.set(t('keys.tapToShowWords'));
     const controller = new AbortController();
     this.abort = controller;
     try {
       const tag = await readTag(controller.signal);
       const proof = proofFromTagUrl(tag.url, location.origin);
       if (!proof) {
-        throw new Error('That tag is not a key for this hub.');
+        throw new Error(t('keys.notAKey'));
       }
       this.phrase.set((await tagToWords(proof)).join(' '));
-      this.message.set('The backup words are shown below. Write them down in order.');
+      this.message.set(t('keys.wordsShown'));
     } catch (error) {
       this.reportError(error, controller);
     } finally {
@@ -169,12 +170,12 @@ export class AdminKeysPage implements OnInit, OnDestroy {
   async rawData(): Promise<void> {
     this.halt();
     this.busy.set(true);
-    this.message.set('Tap the tag to read its raw data.');
+    this.message.set(t('keys.tapToReadRaw'));
     const controller = new AbortController();
     this.abort = controller;
     try {
       this.raw.set(formatDump(await readRawTag(controller.signal)));
-      this.message.set('Raw data shown below. It includes the key.');
+      this.message.set(t('keys.rawShown'));
     } catch (error) {
       this.reportError(error, controller);
     } finally {
@@ -208,7 +209,7 @@ export class AdminKeysPage implements OnInit, OnDestroy {
     this.key = url;
     this.copied.set(0);
     this.running.set('create');
-    this.message.set('Tap a blank tag to write the key to it.');
+    this.message.set(t('keys.tapBlankToWrite'));
     this.write(url, new AbortController(), '');
   }
 
@@ -218,7 +219,7 @@ export class AdminKeysPage implements OnInit, OnDestroy {
     this.halt();
     this.words.set('');
     this.raw.set('');
-    this.message.set(`Stopped. ${written} written. The key has been cleared from this page.`);
+    this.message.set(t('keys.stopped', { count: written }));
   }
 
   private write(url: string, controller: AbortController, sourceSerial: string): void {
@@ -227,9 +228,9 @@ export class AdminKeysPage implements OnInit, OnDestroy {
     writeEachTag(url, controller.signal, {
       written: (count) => {
         this.copied.set(count);
-        this.message.set(`Written ${count}. Tap the next blank tag, or press Stop.`);
+        this.message.set(t('keys.writtenMessage', { count }));
       },
-      refused: () => this.message.set('That tag already holds a key. Use a blank tag.'),
+      refused: () => this.message.set(t('keys.alreadyHasKey')),
       failed: (text) => this.message.set(text),
     }, skip);
   }
@@ -255,20 +256,20 @@ const hex = (bytes: Uint8Array): string => Array.from(bytes, (b) => b.toString(1
 /** Text for the raw data box: every field of every record, the payload as text and as full hex. */
 function formatDump(dump: RawTagDump): string {
   const lines = [
-    `Serial: ${dump.serial || '(not given by the browser)'}`,
-    `Read: ${new Date().toISOString()}`,
-    `Records: ${dump.records.length}`,
+    `${t('keys.dumpSerial')}: ${dump.serial || t('keys.dumpNotGiven')}`,
+    `${t('keys.dumpRead')}: ${new Date().toISOString()}`,
+    `${t('keys.dumpRecords')}: ${dump.records.length}`,
   ];
   dump.records.forEach((record, i) => {
     lines.push(
       '',
-      `Record ${i + 1}`,
+      `${t('keys.dumpRecord')} ${i + 1}`,
       `  recordType: ${record.recordType}`,
-      `  mediaType: ${record.mediaType || '(none)'}`,
-      `  id: ${record.id || '(none)'}`,
-      `  encoding: ${record.encoding || '(none)'}`,
-      `  lang: ${record.lang || '(none)'}`,
-      `  length: ${record.bytes.length} bytes`,
+      `  mediaType: ${record.mediaType || t('keys.dumpNone')}`,
+      `  id: ${record.id || t('keys.dumpNone')}`,
+      `  encoding: ${record.encoding || t('keys.dumpNone')}`,
+      `  lang: ${record.lang || t('keys.dumpNone')}`,
+      `  length: ${record.bytes.length} ${t('keys.dumpBytes')}`,
       `  text: ${new TextDecoder().decode(record.bytes)}`,
       `  hex: ${hex(record.bytes)}`,
     );
