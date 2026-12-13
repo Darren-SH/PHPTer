@@ -58,7 +58,7 @@ final class SshKeyStore
         if ($name === '' || mb_strlen($name) > 120 || preg_match('/[\x00-\x1F\x7F]/', $name) === 1) {
             throw new InvalidArgumentException(Lang::t('ssh.nameRules'));
         }
-        if (strlen($publicKey) > self::PUBLIC_KEY_MAX || preg_match('/\Assh-(ed25519|ecdsa-sha2-nistp256) [A-Za-z0-9+\/=]+( [^\r\n\x00]{0,200})?\z/', $publicKey) !== 1) {
+        if (strlen($publicKey) > self::PUBLIC_KEY_MAX || preg_match('/\A(ssh-ed25519|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ssh-rsa) [A-Za-z0-9+\/=]+( [^\r\n\x00]{0,200})?\z/', $publicKey) !== 1) {
             throw new InvalidArgumentException(Lang::t('ssh.publicKeyRules'));
         }
         if (!preg_match('/\A[A-Za-z0-9_-]{16}\z/', $iv) || !preg_match('/\A[A-Za-z0-9_-]{8,16000}\z/', $ct)) {
