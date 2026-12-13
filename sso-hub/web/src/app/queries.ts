@@ -101,3 +101,7 @@ export const CLAIM_PRELOADED_KEY = `mutation($input: TagProofInput!, $username: 
 export const RESERVE_PRELOADED_KEY = `mutation($input: TagRegistrationInput!) { reservePreloadedKey(input: $input) }`;
 export const PRELOADED_KEYS = `query { preloadedKeys { id status createdAt username } }`;
 export const REVOKE_PRELOADED_KEY = `mutation($id: ID!) { revokePreloadedKey(id: $id) }`;
+
+export const SSH_KEYS = `query($offset: Int, $limit: Int) { sshKeys(offset: $offset, limit: $limit) { total items { id name publicKey iv ct } } }`;
+export const SAVE_SSH_KEY = `mutation($id: ID, $name: String!, $publicKey: String!, $iv: String!, $ct: String!) { saveSshKey(id: $id, name: $name, publicKey: $publicKey, iv: $iv, ct: $ct) { id name publicKey iv ct } }`;
+export const DELETE_SSH_KEY = `mutation($id: ID!) { deleteSshKey(id: $id) }`;

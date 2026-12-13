@@ -17,6 +17,7 @@ import { LOCALES, Locale, TranslatePipe, locale, setLocale } from './i18n';
             @if (viewer.viewer(); as v) {
               <p class="who">{{ 'menu.signedInAs' | t }} <strong>{{ v.username }}</strong></p>
               <a routerLink="/vault" (click)="open.set(false)">{{ 'menu.passwords' | t }}</a>
+              <a routerLink="/ssh-keys" (click)="open.set(false)">{{ 'menu.sshKeys' | t }}</a>
               <a routerLink="/backup" (click)="open.set(false)">{{ 'menu.tagBackup' | t }}</a>
               @if (v.isAdmin) {
                 <a routerLink="/admin" (click)="open.set(false)">{{ 'menu.admin' | t }}</a>
