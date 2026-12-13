@@ -57,6 +57,20 @@ final class SshKeyStoreTest extends DbTestCase
         $this->store->save('u2', null, 'laptop', self::PUBLIC_KEY, self::IV, self::CT);
     }
 
+    public function testAcceptsEveryKeyTypeTheBrowserMakes(): void
+    {
+        foreach ([
+            'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBkf8Hb3e0jA+Zq6Yp2sU7rZ0kX1nV4Qw9tL8mC5bR2d check-ed25519',
+            'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBAbc= check-p256',
+            'ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBAbc= check-p384',
+            'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQC7 check-rsa-4096',
+        ] as $i => $key) {
+            $saved = $this->store->save('u1', null, 'key' . $i, $key, self::IV, self::CT);
+            self::assertSame($key, $saved['publicKey']);
+        }
+        self::assertSame(4, $this->store->page('u1', 0, 20)['total']);
+    }
+
     public function testRejectsBadNamesAndPublicKeys(): void
     {
         foreach (['', str_repeat('x', 121), "bad\nname"] as $name) {
@@ -66,7 +80,7 @@ final class SshKeyStoreTest extends DbTestCase
             } catch (InvalidArgumentException) {
             }
         }
-        foreach (['ssh-rsa AAAA x', 'not a key', 'ssh-ed25519 AAAA!!bad'] as $key) {
+        foreach (['ssh-dss AAAA x', 'not a key', 'ssh-ed25519 AAAA!!bad'] as $key) {
             try {
                 $this->store->save('u1', null, 'laptop', $key, self::IV, self::CT);
                 self::fail("public key {$key} must be refused");

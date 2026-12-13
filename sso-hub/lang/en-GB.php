@@ -65,7 +65,7 @@ return [
     "site.startUrlInvalid" => 'Start URL must be an absolute http(s) URL: {url}',
     "ssh.missing" => 'That SSH key was not found.',
     "ssh.nameRules" => 'The name must be 1 to 120 characters and must not contain control characters.',
-    "ssh.publicKeyRules" => 'The public key must be an ssh-ed25519 or ecdsa-sha2-nistp256 public key.',
+    "ssh.publicKeyRules" => 'The public key must be an ssh-ed25519, ecdsa-sha2-nistp256, ecdsa-sha2-nistp384 or ssh-rsa public key.',
     "vault.alreadySetUp" => 'This vault is already set up.',
     "vault.badData" => 'The encrypted data is not in the expected form.',
     "vault.entryMissing" => 'That entry does not exist.',

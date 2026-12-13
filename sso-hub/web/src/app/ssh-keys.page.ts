@@ -8,7 +8,7 @@ import { proofFromTagUrl } from './tag-proof';
 import { ProxyQr, requestKeyByPhone } from './proxy-tap';
 import { keyFromRaw } from './tag-keys';
 import { decryptText, deriveVaultKey, encryptText, keyMatchesCheck } from './vault-crypto';
-import { generateEd25519 } from './sshkey-crypto';
+import { generateKey, importPrivateKey, KEY_TYPES, KeyType } from './sshkey-crypto';
 import { TranslatePipe, t } from './i18n';
 
 interface Cipher { iv: string; ct: string; }
@@ -47,10 +47,35 @@ interface Row { id: string; name: string; publicKey: string; iv: string; ct: str
             <label>{{ 'ssh.nameLabel' | t }}
               <input name="name" required maxlength="120" [value]="newName()" (input)="newName.set(val($event))">
             </label>
+            <label>{{ 'ssh.typeLabel' | t }}
+              <select name="type" [value]="newType()" (change)="setType(val($event))">
+                @for (type of types; track type) {
+                  <option [value]="type">{{ 'ssh.type.' + type | t }}</option>
+                }
+              </select>
+            </label>
+            <p class="hint">{{ 'ssh.typeHint' | t }}</p>
             <label>{{ 'ssh.notesLabel' | t }}
               <textarea name="notes" rows="4" [value]="newNotes()" (input)="newNotes.set(val($event))"></textarea>
             </label>
             <p><button type="submit" [disabled]="busy() || !newName().trim()">{{ busy() ? ('ssh.generating' | t) : ('ssh.generate' | t) }}</button></p>
+          </form>
+        </div>
+
+        <div class="card">
+          <h2>{{ 'ssh.importTitle' | t }}</h2>
+          <p class="hint">{{ 'ssh.importHint' | t }}</p>
+          <form (submit)="importKey($event)">
+            <label>{{ 'ssh.nameLabel' | t }}
+              <input name="importName" required maxlength="120" [value]="importName()" (input)="importName.set(val($event))">
+            </label>
+            <label>{{ 'ssh.privateKey' | t }}
+              <textarea name="pem" class="mono" rows="8" required [value]="importPem()" (input)="importPem.set(val($event))"></textarea>
+            </label>
+            <label>{{ 'ssh.notesLabel' | t }}
+              <textarea name="importNotes" rows="3" [value]="importNotes()" (input)="importNotes.set(val($event))"></textarea>
+            </label>
+            <p><button type="submit" [disabled]="busy() || !importName().trim() || !importPem().trim()">{{ 'ssh.import' | t }}</button></p>
           </form>
         </div>
 
@@ -107,6 +132,11 @@ export class SshKeysPage implements OnInit {
   readonly message = signal('');
   readonly newName = signal('');
   readonly newNotes = signal('');
+  readonly newType = signal<KeyType>('ed25519');
+  readonly types = KEY_TYPES;
+  readonly importName = signal('');
+  readonly importPem = signal('');
+  readonly importNotes = signal('');
   readonly qr = signal<ProxyQr | null>(null);
   private abort: AbortController | null = null;
 
@@ -117,6 +147,10 @@ export class SshKeysPage implements OnInit {
     } catch (error) {
       this.message.set(messageFor(error));
     }
+  }
+
+  setType(value: string): void {
+    this.newType.set(value as KeyType);
   }
 
   val(event: Event): string {
@@ -229,27 +263,53 @@ export class SshKeysPage implements OnInit {
     }
   }
 
-  /** Makes a new Ed25519 key in this browser and stores it: name and public key in plain text, the rest sealed. */
+  /** Makes a key of the chosen type in this browser and stores it: name and public key in plain text, the rest sealed. */
   async generate(event: Event): Promise<void> {
     event.preventDefault();
-    const key = this.key();
     const name = this.newName().trim();
-    if (!key || !name) return;
-    this.busy.set(true);
-    this.message.set('');
-    try {
-      const made = await generateEd25519(name);
-      const sealed = await encryptText(key, JSON.stringify({ privateKey: made.privateKey, notes: this.newNotes() } satisfies Sealed));
-      await this.api.request(SAVE_SSH_KEY, { name, publicKey: made.publicKey, iv: sealed.iv, ct: sealed.ct });
+    if (!name) return;
+    await this.store(name, () => generateKey(this.newType(), name), this.newNotes(), () => {
       this.newName.set('');
       this.newNotes.set('');
       this.message.set(t('ssh.generated'));
+    });
+  }
+
+  /** Stores an existing unencrypted private key. Its public key is read from the key itself. */
+  async importKey(event: Event): Promise<void> {
+    event.preventDefault();
+    const name = this.importName().trim();
+    if (!name) return;
+    await this.store(name, () => Promise.resolve(importPrivateKey(this.importPem(), name)), this.importNotes(), () => {
+      this.importName.set('');
+      this.importPem.set('');
+      this.importNotes.set('');
+      this.message.set(t('ssh.imported'));
+    });
+  }
+
+  private async store(name: string, make: () => Promise<{ publicKey: string; privateKey: string }>, notes: string, done: () => void): Promise<void> {
+    const key = this.key();
+    if (!key) return;
+    this.busy.set(true);
+    this.message.set('');
+    try {
+      const made = await make();
+      const sealed = await encryptText(key, JSON.stringify({ privateKey: made.privateKey, notes } satisfies Sealed));
+      await this.api.request(SAVE_SSH_KEY, { name, publicKey: made.publicKey, iv: sealed.iv, ct: sealed.ct });
+      done();
       await this.load();
     } catch (error) {
-      this.message.set(error instanceof Error && error.name === 'NotSupportedError' ? t('ssh.unsupported') : messageFor(error));
+      this.message.set(this.failure(error));
     } finally {
       this.busy.set(false);
     }
+  }
+
+  private failure(error: unknown): string {
+    if (error instanceof Error && error.message.startsWith('ssh.')) return t(error.message);
+    if (error instanceof Error && error.name === 'NotSupportedError') return t('ssh.unsupported');
+    return messageFor(error);
   }
 
   async copyPublic(row: Row): Promise<void> {
