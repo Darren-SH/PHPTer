@@ -127,7 +127,7 @@ CREATE TABLE proxy_taps (
   id         CHAR(22) NOT NULL PRIMARY KEY,
   user_id    CHAR(43) NOT NULL,
   purpose    VARCHAR(16) NOT NULL,
-  blob       VARCHAR(512) NULL,
+  `blob`     VARCHAR(512) NULL,
   created_at BIGINT NOT NULL,
   expires_at BIGINT NOT NULL,
   used_at    BIGINT NULL,

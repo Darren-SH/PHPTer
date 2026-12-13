@@ -44,7 +44,7 @@ final class ProxyTapFlow
         $now = $this->clock->nowMs();
         $id = Tokens::random(16);
         $this->pdo->prepare(
-            'INSERT INTO proxy_taps (id, user_id, purpose, blob, created_at, expires_at) VALUES (?, ?, ?, NULL, ?, ?)'
+            'INSERT INTO proxy_taps (id, user_id, purpose, `blob`, created_at, expires_at) VALUES (?, ?, ?, NULL, ?, ?)'
         )->execute([$id, $userId, $purpose, $now, $now + self::MINUTES * 60_000]);
 
         return $id;
@@ -80,7 +80,7 @@ final class ProxyTapFlow
         if ((string) $row['user_id'] !== $userId) {
             throw new AppError('FORBIDDEN', Lang::t('signIn.wrongTag'));
         }
-        $stmt = $this->pdo->prepare('UPDATE proxy_taps SET blob = ? WHERE id = ? AND blob IS NULL AND used_at IS NULL');
+        $stmt = $this->pdo->prepare('UPDATE proxy_taps SET `blob` = ? WHERE id = ? AND `blob` IS NULL AND used_at IS NULL');
         $stmt->execute([$blob, $id]);
         if ($stmt->rowCount() !== 1) {
             throw new AppError('FLOW_EXPIRED', Lang::t('proxyTap.expiredOnComputer'));
@@ -99,7 +99,7 @@ final class ProxyTapFlow
         if ($row['blob'] === null) {
             return null;
         }
-        $stmt = $this->pdo->prepare('UPDATE proxy_taps SET used_at = ?, blob = NULL WHERE id = ? AND used_at IS NULL AND blob IS NOT NULL');
+        $stmt = $this->pdo->prepare('UPDATE proxy_taps SET used_at = ?, `blob` = NULL WHERE id = ? AND used_at IS NULL AND `blob` IS NOT NULL');
         $stmt->execute([$this->clock->nowMs(), $id]);
         if ($stmt->rowCount() !== 1) {
             throw new AppError('FLOW_EXPIRED', Lang::t('proxyTap.expired'));
@@ -114,7 +114,7 @@ final class ProxyTapFlow
         if (!preg_match('/\A[A-Za-z0-9_-]{16,32}\z/', $id)) {
             return null;
         }
-        $stmt = $this->pdo->prepare('SELECT user_id, purpose, blob, expires_at, used_at FROM proxy_taps WHERE id = ?');
+        $stmt = $this->pdo->prepare('SELECT user_id, purpose, `blob`, expires_at, used_at FROM proxy_taps WHERE id = ?');
         $stmt->execute([$id]);
         $row = $stmt->fetch();
 
