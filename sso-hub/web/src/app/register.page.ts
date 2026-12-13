@@ -5,6 +5,7 @@ import { HubApi, HubError } from './hub-api';
 import { proofFromTagUrl } from './tag-proof';
 import { LINK_REGISTRATION, COMPLETE_REGISTRATION, REGISTRATION_INVITE } from './queries';
 import { NfcCancelled, NfcOccupied, nfcSupported, readTagUrl, writeLargestTagUrl } from './nfc';
+import { TranslatePipe, t } from './i18n';
 
 /**
  * Secret sizes by tag model, in bytes (plan §5.3). The same table is in src/Flow/RegistrationFlow.php.
@@ -22,35 +23,36 @@ const MODELS: { name: string; bytes: number; label: string }[] = [
  */
 @Component({
   selector: 'app-register',
+  imports: [TranslatePipe],
   template: `
     <section class="card">
       @if (loading()) {
-        <p>Loading…</p>
+        <p>{{ 'common.loading' | t }}</p>
       } @else if (!nfc) {
-        <h1>Create account</h1>
-        <p>Finishing the account needs Chrome on Android, because the tag is written in the page.</p>
+        <h1>{{ 'register.createAccount' | t }}</h1>
+        <p>{{ 'register.needsAndroid' | t }}</p>
       } @else if (done()) {
         @if (linked()) {
-          <h1>Linked to your account</h1>
-          <p role="status">Welcome back, <strong>{{ username() }}</strong>. Your tag already signs you in, and it now works for {{ siteName() }} too. Nothing was written to the tag.</p>
+          <h1>{{ 'register.linkedTitle' | t }}</h1>
+          <p role="status">{{ 'register.welcomeBack' | t }} <strong>{{ username() }}</strong>. {{ 'register.alreadySigns' | t: { site: siteName() ?? '' } }}</p>
         } @else {
-          <h1>Account created</h1>
-          <p role="status">Welcome, <strong>{{ username() }}</strong>. This tag now signs you in to {{ siteName() }}.</p>
+          <h1>{{ 'register.createdTitle' | t }}</h1>
+          <p role="status">{{ 'register.welcome' | t }} <strong>{{ username() }}</strong>. {{ 'register.nowSignsIn' | t: { site: siteName() ?? '' } }}</p>
         }
       } @else if (siteName()) {
-        <h1>Create your account</h1>
-        <p>Username: <strong>{{ username() }}</strong></p>
-        <p>For {{ siteName() }}. Hold any blank NFC tag to the phone. Your key uses the most space the tag has.</p>
+        <h1>{{ 'register.createYourAccount' | t }}</h1>
+        <p>{{ 'register.usernameLabel' | t }} <strong>{{ username() }}</strong></p>
+        <p>{{ 'register.forSite' | t: { site: siteName() ?? '' } }}</p>
         @if (busy()) {
           <p role="status">{{ step() }}</p>
-          <button type="button" class="secondary" (click)="cancel()">Cancel</button>
+          <button type="button" class="secondary" (click)="cancel()">{{ 'common.cancel' | t }}</button>
         } @else if (confirmOverwrite()) {
-          <button type="button" (click)="register(true)">Overwrite tag</button>
-          <button type="button" class="secondary" (click)="cancelOverwrite()">Cancel</button>
+          <button type="button" (click)="register(true)">{{ 'register.overwrite' | t }}</button>
+          <button type="button" class="secondary" (click)="cancelOverwrite()">{{ 'common.cancel' | t }}</button>
         } @else {
-          <button type="button" (click)="register()">Write my tag</button>
+          <button type="button" (click)="register()">{{ 'register.writeTag' | t }}</button>
         }
-        <p class="hint">Tap the tag twice: once to write the key, once to check it. Use a blank tag, or the invite tag you saved.</p>
+        <p class="hint">{{ 'register.twiceHint' | t }}</p>
       }
       @if (message()) {
         <p class="message" role="alert">{{ message() }}</p>
@@ -136,7 +138,7 @@ export class RegisterPage implements OnInit, OnDestroy {
         });
       }
 
-      this.step.set('Hold the tag to the phone to write your key…');
+      this.step.set(t('register.stepWrite'));
       let chosen: number;
       try {
         chosen = await writeLargestTagUrl(this.candidates.map((c) => c.url), this.abort.signal, overwrite);
@@ -144,19 +146,19 @@ export class RegisterPage implements OnInit, OnDestroy {
         if (error instanceof NfcCancelled || error instanceof NfcOccupied) {
           throw error;
         }
-        throw new Error(`${messageFor(error)} Try again with another blank tag.`);
+        throw new Error(t('register.tryAnotherTag', { message: messageFor(error) }));
       }
       this.pending = this.candidates[chosen];
       this.candidates = null;
       const { url, secret, model } = this.pending;
 
-      this.step.set('Hold the same tag to the phone again to check it…');
+      this.step.set(t('register.stepCheck'));
       const readBack = await readTagUrl(this.abort.signal);
       if (readBack !== url) {
-        throw new Error('The tag did not keep the new key. Try again with the same tag.');
+        throw new Error(t('register.didNotKeep'));
       }
 
-      this.step.set('Creating your account…');
+      this.step.set(t('register.stepCreating'));
       await this.api.request(COMPLETE_REGISTRATION, {
         token: this.token,
         input: { formatVersion: this.info.formatVersion, keyId: this.info.keyId, secret, model },
@@ -172,12 +174,12 @@ export class RegisterPage implements OnInit, OnDestroy {
         }
         // Keep the generated key, and ask before overwriting.
         this.confirmOverwrite.set(true);
-        this.message.set('This tag already signs someone in. Overwriting it stops that sign-in from working. Overwrite it?');
+        this.message.set(t('register.overwriteQuestion'));
       } else {
         this.pending = null;
         this.candidates = null;
         if (error instanceof NfcCancelled) {
-          this.message.set('Cancelled. Nothing was changed on the tag.');
+          this.message.set(t('register.cancelled'));
         } else {
           this.message.set(messageFor(error));
         }
@@ -198,7 +200,7 @@ export class RegisterPage implements OnInit, OnDestroy {
     if (!proof) {
       return false;
     }
-    this.step.set('This tag already has an account. Linking it to this site…');
+    this.step.set(t('register.stepLinking'));
     try {
       const data = await this.api.request<{ linkRegistration: { username: string } }>(LINK_REGISTRATION, {
         token: this.token,

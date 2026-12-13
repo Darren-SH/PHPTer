@@ -23,6 +23,7 @@ import {
 import { NfcCancelled, nfcSupported, readTagUrl } from './nfc';
 import { LAST_SITE_KEY, ViewerService } from './viewer';
 import { proofFromTagUrl } from './tag-proof';
+import { TranslatePipe, t } from './i18n';
 
 type Busy = 'loading' | 'idle' | 'scanning' | 'continuing';
 
@@ -35,64 +36,65 @@ interface HubHome {
 /** /login, optionally with ?r=<requestId> from a website (design §6.2). */
 @Component({
   selector: 'app-login',
+  imports: [TranslatePipe],
   template: `
     <section class="card">
       @if (busy() === 'loading') {
-        <p>Loading…</p>
+        <p>{{ 'common.loading' | t }}</p>
       } @else {
-        <h1>{{ siteName() ? 'Sign in to ' + siteName() : 'Sign in to the SSO' }}</h1>
+        <h1>{{ siteName() ? ('login.signInTo' | t: { site: siteName() ?? '' }) : ('login.signInToHub' | t) }}</h1>
 
         @if (viewer(); as v) {
-          <p>Signed in as <strong>{{ v.username }}</strong>.</p>
+          <p>{{ 'login.signedInAs' | t }} <strong>{{ v.username }}</strong>.</p>
         }
 
         @if (busy() === 'continuing') {
-          <p>Opening {{ siteName() ?? 'the website' }}…</p>
+          <p>{{ 'login.opening' | t: { site: siteName() ?? ('login.theWebsite' | t) } }}</p>
         } @else if (viewer() && !requestId) {
           @if (home(); as h) {
-            <h2>Your websites</h2>
+            <h2>{{ 'login.yourWebsites' | t }}</h2>
             @for (site of h.sites; track site.id) {
               <p><button type="button" (click)="openSite(site.id)" [disabled]="busy() !== 'idle'">{{ site.name }}</button></p>
             } @empty {
-              <p>You are not signed in to any website yet. Ask an administrator to add you to one.</p>
+              <p>{{ 'login.noWebsites' | t }}</p>
             }
             @if (needsTap() && nfc) {
-              <p>Tap your tag to open a website.</p>
-              <p><button type="button" class="secondary" (click)="tap()" [disabled]="busy() !== 'idle'">Tap your tag</button></p>
+              <p>{{ 'login.tapToOpen' | t }}</p>
+              <p><button type="button" class="secondary" (click)="tap()" [disabled]="busy() !== 'idle'">{{ 'login.tapYourTag' | t }}</button></p>
             }
             <p>
               @if (h.isAdmin) {
-                <a href="admin">Admin</a> ·
+                <a href="admin">{{ 'menu.admin' | t }}</a> ·
               }
-              <a href="vault">Passwords</a> · <a href="backup">Tag backup</a>
+              <a href="vault">{{ 'menu.passwords' | t }}</a> · <a href="backup">{{ 'menu.tagBackup' | t }}</a>
             </p>
           }
         } @else if (nfc) {
-          <button type="button" (click)="tap()" [disabled]="busy() !== 'idle'">Tap your tag</button>
+          <button type="button" (click)="tap()" [disabled]="busy() !== 'idle'">{{ 'login.tapYourTag' | t }}</button>
           @if (busy() === 'scanning') {
-            <p>Hold your tag against the back of the phone…</p>
-            <button type="button" class="secondary" (click)="cancel()">Cancel</button>
+            <p>{{ 'login.holdAgainstPhone' | t }}</p>
+            <button type="button" class="secondary" (click)="cancel()">{{ 'common.cancel' | t }}</button>
           }
         } @else if (expecting()) {
-          <p role="status">Hold your tag to the top of your iPhone. Its link opens in this browser, and the sign-in finishes there.</p>
+          <p role="status">{{ 'login.iphoneHold' | t }}</p>
         } @else {
-          <p>To sign in with a tag, open this page in Chrome on an Android phone.</p>
+          <p>{{ 'login.needsAndroid' | t }}</p>
         }
 
         @if (!viewer() || requestId) {
           @if (qr(); as q) {
             <div class="qr">
-              <a [href]="q.url" class="qr-link" title="Open this link on this device"><img [src]="q.dataUrl" width="220" height="220" alt="QR code to approve this sign-in with your phone" /></a>
-              <p>On your phone, scan this code, check that it shows <strong class="code">{{ q.checkCode }}</strong>, then approve with your tag.</p>
-              <p class="hint">Waiting for approval…</p>
+              <a [href]="q.url" class="qr-link" [title]="'login.openLinkHere' | t"><img [src]="q.dataUrl" width="220" height="220" [alt]="'login.qrAlt' | t" /></a>
+              <p>{{ 'login.qrScan' | t }} <strong class="code">{{ q.checkCode }}</strong>{{ 'login.qrApprove' | t }}</p>
+              <p class="hint">{{ 'login.waiting' | t }}</p>
             </div>
           } @else if (busy() === 'idle') {
-            <button type="button" class="secondary" (click)="showQr()">Sign in with a QR code</button>
+            <button type="button" class="secondary" (click)="showQr()">{{ 'login.signInQr' | t }}</button>
           }
         }
 
         @if (viewer() && busy() === 'idle') {
-          <p><button type="button" class="secondary" (click)="logout()">Sign out</button></p>
+          <p><button type="button" class="secondary" (click)="logout()">{{ 'menu.signOut' | t }}</button></p>
         }
 
         @if (message()) {
@@ -147,7 +149,7 @@ export class LoginPage implements OnInit, OnDestroy {
           { id: this.requestId },
         );
         if (!info.loginRequest || info.loginRequest.status !== 'pending') {
-          this.message.set('This sign-in link has expired or was already used. Start again from the website.');
+          this.message.set(t('errors.flowExpired'));
           this.busy.set('idle');
 
           return;
@@ -219,7 +221,7 @@ export class LoginPage implements OnInit, OnDestroy {
         await this.api.request(COMPLETE_HUB_QR, { requestId: this.qrRequestId, pollToken: this.pollToken });
         const me = await this.api.request<{ me: Viewer | null }>(ME);
         this.viewer.set(me.me);
-        this.message.set(me.me ? `Signed in as ${me.me.username}.` : 'Signed in.');
+        this.message.set(me.me ? t('login.signedInAsUser', { username: me.me.username }) : t('login.signedIn'));
         if (me.me && !this.requestId) {
           await this.showHome();
         }
@@ -227,8 +229,8 @@ export class LoginPage implements OnInit, OnDestroy {
         this.stopPolling();
         this.qr.set(null);
         this.message.set(this.requestId
-          ? 'This sign-in link has expired or was already used. Start again from the website.'
-          : 'This sign-in code has expired or was already used. Try again.');
+          ? t('errors.flowExpired')
+          : t('login.codeExpired'));
       }
     } catch (error) {
       this.stopPolling();
@@ -252,7 +254,7 @@ export class LoginPage implements OnInit, OnDestroy {
       const url = await readTagUrl(this.abort.signal);
       const proof = proofFromTagUrl(url, location.origin);
       if (!proof) {
-        throw new Error('That tag does not belong to this sign-in service.');
+        throw new Error(t('errors.tagNotForService'));
       }
       const data = await this.api.request<{ verifyTag: LoginResultData }>(VERIFY_TAG, {
         input: proof,
@@ -264,7 +266,7 @@ export class LoginPage implements OnInit, OnDestroy {
         return;
       }
       this.viewer.set(data.verifyTag.user);
-      this.message.set(`Signed in as ${data.verifyTag.user.username}.`);
+      this.message.set(t('login.signedInAsUser', { username: data.verifyTag.user.username }));
       if (!this.requestId) {
         await this.showHome();
       }

@@ -12,6 +12,7 @@
 // Older single-file formats are still read: version 2 (one file with all chunks inside) and version 1 (one AES-GCM
 // blob over the whole file).
 import { b64uDecode } from './vault-crypto';
+import { t } from './i18n';
 
 const MAGIC = [0x4e, 0x54, 0x42, 0x4b]; // "NTBK"
 const VERSION_1 = 1;
@@ -28,9 +29,9 @@ export const CHUNK_BYTES = 50 * 1024 * 1024;
 const MAX_CHUNK_BYTES = 256 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 1024 * 1024 * 1024;
 
-const NOT_A_BACKUP = 'This is not a backup file.';
-const WRONG_KEY = 'This tag does not open this backup. Tap the tag that made it, or the file is damaged.';
-const DAMAGED = 'This backup file is damaged or incomplete.';
+const NOT_A_BACKUP = 'backup.notABackupFile';
+const WRONG_KEY = 'backup.wrongKey';
+const DAMAGED = 'backup.damaged';
 
 export async function deriveBackupKey(tagSecret: string): Promise<CryptoKey> {
   const base = await crypto.subtle.importKey('raw', b64uDecode(tagSecret) as BufferSource, 'HKDF', false, ['deriveKey']);
@@ -50,7 +51,7 @@ export async function deriveBackupKey(tagSecret: string): Promise<CryptoKey> {
  */
 export async function encryptBackupParts(key: CryptoKey, source: Blob, partBytes: number = CHUNK_BYTES): Promise<Blob[]> {
   if (!Number.isInteger(partBytes) || partBytes < 1024 || partBytes > MAX_CHUNK_BYTES) {
-    throw new Error('The hub gave a part size this page cannot use.');
+    throw new Error(t('backup.badPartSize'));
   }
   const size = source.size;
   const chunkCount = Math.max(1, Math.ceil(size / partBytes));
@@ -79,12 +80,12 @@ export async function encryptBackupParts(key: CryptoKey, source: Blob, partBytes
  */
 export async function decryptBackupParts(key: CryptoKey, files: Blob[]): Promise<Blob> {
   if (files.length === 0) {
-    throw new Error('Choose the backup file (or files).');
+    throw new Error(t('backup.chooseFiles'));
   }
   const versions = await Promise.all(files.map(versionOf));
   if (versions.some((v) => v !== VERSION_3)) {
     if (files.length !== 1) {
-      throw new Error('Choose one backup file, not several.');
+      throw new Error(t('backup.chooseOne'));
     }
     return versions[0] === VERSION_1 ? decryptVersion1File(key, files[0]) : decryptVersion2File(key, files[0]);
   }
@@ -92,12 +93,12 @@ export async function decryptBackupParts(key: CryptoKey, files: Blob[]): Promise
   const parts = await Promise.all(files.map(readV3Part));
   const { backupId, chunkCount, chunkSize, plainLength } = parts[0];
   if (parts.some((p) => !sameBytes(p.backupId, backupId) || p.chunkCount !== chunkCount || p.chunkSize !== chunkSize || p.plainLength !== plainLength)) {
-    throw new Error('These files are not parts of the same backup.');
+    throw new Error(t('backup.notSameBackup'));
   }
   const byIndex = new Map<number, V3Part>();
   for (const part of parts) {
     if (byIndex.has(part.index)) {
-      throw new Error(`Part ${part.index + 1} of ${chunkCount} was chosen twice.`);
+      throw new Error(t('backup.partTwice', { part: part.index + 1, total: chunkCount }));
     }
     byIndex.set(part.index, part);
   }
@@ -106,7 +107,7 @@ export async function decryptBackupParts(key: CryptoKey, files: Blob[]): Promise
     if (!byIndex.has(i)) missing.push(i + 1);
   }
   if (missing.length > 0) {
-    throw new Error(`Missing ${missing.length === 1 ? 'part' : 'parts'} ${missing.join(', ')} of ${chunkCount}. Choose all the .phpterbak files of this backup.`);
+    throw new Error(t('backup.missing', { noun: missing.length === 1 ? t('backup.partOne') : t('backup.partMany'), list: missing.join(', '), total: chunkCount }));
   }
 
   const plain: BlobPart[] = [];
@@ -143,7 +144,7 @@ function v3Header(backupId: Uint8Array, index: number, chunkCount: number, plain
 
 async function readV3Part(file: Blob): Promise<V3Part> {
   if (file.size < V3_HEADER + IV_BYTES + TAG_BYTES) {
-    throw new Error(DAMAGED);
+    throw new Error(t(DAMAGED));
   }
   const header = new Uint8Array(await file.slice(0, V3_HEADER).arrayBuffer());
   const view = new DataView(header.buffer);
@@ -153,14 +154,14 @@ async function readV3Part(file: Blob): Promise<V3Part> {
   const chunkSize = view.getUint32(29);
   const plainLength = Number(view.getBigUint64(33));
   if (chunkSize < 1 || chunkSize > MAX_CHUNK_BYTES || plainLength > MAX_TOTAL_BYTES) {
-    throw new Error(NOT_A_BACKUP);
+    throw new Error(t(NOT_A_BACKUP));
   }
   if (chunkCount !== Math.max(1, Math.ceil(plainLength / chunkSize)) || index >= chunkCount) {
-    throw new Error(NOT_A_BACKUP);
+    throw new Error(t(NOT_A_BACKUP));
   }
   const plainBytes = index === chunkCount - 1 ? plainLength - (chunkCount - 1) * chunkSize : chunkSize;
   if (file.size !== V3_HEADER + IV_BYTES + plainBytes + TAG_BYTES) {
-    throw new Error(DAMAGED);
+    throw new Error(t(DAMAGED));
   }
 
   return { file, backupId, index, chunkCount, chunkSize, plainLength, header };
@@ -176,7 +177,7 @@ async function decryptV3Part(key: CryptoKey, part: V3Part): Promise<BlobPart> {
       sealed as BufferSource,
     );
   } catch {
-    throw new Error(WRONG_KEY);
+    throw new Error(t(WRONG_KEY));
   }
 }
 
@@ -193,11 +194,11 @@ function chunkAad(header: Uint8Array, index: number, last: boolean): Uint8Array 
 
 async function versionOf(file: Blob): Promise<number> {
   if (file.size < 5) {
-    throw new Error(NOT_A_BACKUP);
+    throw new Error(t(NOT_A_BACKUP));
   }
   const head = new Uint8Array(await file.slice(0, 5).arrayBuffer());
   if (!MAGIC.every((b, i) => head[i] === b)) {
-    throw new Error(NOT_A_BACKUP);
+    throw new Error(t(NOT_A_BACKUP));
   }
 
   return head[4];
@@ -209,7 +210,7 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
 
 async function decryptVersion2File(key: CryptoKey, file: Blob): Promise<Blob> {
   if (file.size < V2_HEADER) {
-    throw new Error(NOT_A_BACKUP);
+    throw new Error(t(NOT_A_BACKUP));
   }
   const header = new Uint8Array(await file.slice(0, V2_HEADER).arrayBuffer());
   const view = new DataView(header.buffer);
@@ -217,10 +218,10 @@ async function decryptVersion2File(key: CryptoKey, file: Blob): Promise<Blob> {
   const chunkCount = view.getUint32(9);
   const plainLength = Number(view.getBigUint64(13));
   if (chunkSize < 1 || chunkSize > MAX_CHUNK_BYTES || plainLength > MAX_TOTAL_BYTES) {
-    throw new Error(NOT_A_BACKUP);
+    throw new Error(t(NOT_A_BACKUP));
   }
   if (chunkCount !== Math.max(1, Math.ceil(plainLength / chunkSize))) {
-    throw new Error(NOT_A_BACKUP);
+    throw new Error(t(NOT_A_BACKUP));
   }
 
   const parts: BlobPart[] = [];
@@ -230,7 +231,7 @@ async function decryptVersion2File(key: CryptoKey, file: Blob): Promise<Blob> {
     const plainBytes = last ? plainLength - (chunkCount - 1) * chunkSize : chunkSize;
     const span = IV_BYTES + plainBytes + TAG_BYTES;
     if (position + span > file.size) {
-      throw new Error(DAMAGED);
+      throw new Error(t(DAMAGED));
     }
     const iv = new Uint8Array(await file.slice(position, position + IV_BYTES).arrayBuffer());
     const sealed = new Uint8Array(await file.slice(position + IV_BYTES, position + span).arrayBuffer());
@@ -241,12 +242,12 @@ async function decryptVersion2File(key: CryptoKey, file: Blob): Promise<Blob> {
         sealed as BufferSource,
       ));
     } catch {
-      throw new Error(WRONG_KEY);
+      throw new Error(t(WRONG_KEY));
     }
     position += span;
   }
   if (position !== file.size) {
-    throw new Error(DAMAGED);
+    throw new Error(t(DAMAGED));
   }
 
   return new Blob(parts, { type: 'application/zip' });
@@ -255,7 +256,7 @@ async function decryptVersion2File(key: CryptoKey, file: Blob): Promise<Blob> {
 async function decryptVersion1File(key: CryptoKey, file: Blob): Promise<Blob> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (bytes.length < V1_HEADER + IV_BYTES + TAG_BYTES) {
-    throw new Error(NOT_A_BACKUP);
+    throw new Error(t(NOT_A_BACKUP));
   }
   const header = bytes.slice(0, V1_HEADER);
   const iv = bytes.slice(V1_HEADER, V1_HEADER + IV_BYTES);
@@ -269,6 +270,6 @@ async function decryptVersion1File(key: CryptoKey, file: Blob): Promise<Blob> {
 
     return new Blob([plain], { type: 'application/zip' });
   } catch {
-    throw new Error(WRONG_KEY);
+    throw new Error(t(WRONG_KEY));
   }
 }

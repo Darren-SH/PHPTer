@@ -1,3 +1,5 @@
+import { t } from './i18n';
+
 /** Web NFC is available only in Chrome on Android, on HTTPS or localhost (plan §2). */
 export function nfcSupported(): boolean {
   return typeof window !== 'undefined' && 'NDEFReader' in window;
@@ -70,7 +72,7 @@ export function writeLargestTagUrl(urls: string[], signal: AbortSignal, overwrit
           if (index + 1 < urls.length) {
             attempt(index + 1);
           } else {
-            finish(() => reject(error instanceof Error ? error : new Error('The tag could not be written.')));
+            finish(() => reject(error instanceof Error ? error : new Error(t('nfc.notWritten'))));
           }
         },
       );
@@ -82,7 +84,7 @@ export function writeLargestTagUrl(urls: string[], signal: AbortSignal, overwrit
       }
       const existing = signInLinkOf(event.message.records);
       if (!overwrite && existing !== null) {
-        finish(() => reject(new NfcOccupied('This tag already signs someone in. Use a blank tag.', existing)));
+        finish(() => reject(new NfcOccupied(t('nfc.occupied'), existing)));
         return;
       }
       started = true;
@@ -92,10 +94,10 @@ export function writeLargestTagUrl(urls: string[], signal: AbortSignal, overwrit
       if (started) {
         return;
       }
-      finish(() => reject(new Error('The tag could not be read. Hold it still and try again.')));
+      finish(() => reject(new Error(t('nfc.notRead'))));
     });
     reader.scan({ signal: scan.signal }).catch((error: unknown) => {
-      finish(() => reject(error instanceof Error ? error : new Error('Could not start NFC.')));
+      finish(() => reject(error instanceof Error ? error : new Error(t('nfc.couldNotStart'))));
     });
   });
 }
@@ -166,7 +168,7 @@ export function readTag(signal: AbortSignal): Promise<{ url: string; serial: str
       }
       const url = urlFromRecords(event.message.records);
       if (!url) {
-        finish(() => reject(new NfcNoUrl('This tag has no sign-in link.')));
+        finish(() => reject(new NfcNoUrl(t('nfc.noLink'))));
         return;
       }
       read = true;
@@ -175,11 +177,11 @@ export function readTag(signal: AbortSignal): Promise<{ url: string; serial: str
     });
     reader.addEventListener('readingerror', () => {
       if (!read) {
-        finish(() => reject(new Error('The tag could not be read. Hold it still and try again.')));
+        finish(() => reject(new Error(t('nfc.notRead'))));
       }
     });
     reader.scan({ signal: scan.signal }).catch((error: unknown) => {
-      finish(() => reject(error instanceof Error ? error : new Error('Could not start NFC.')));
+      finish(() => reject(error instanceof Error ? error : new Error(t('nfc.couldNotStart'))));
     });
   });
 }
@@ -253,19 +255,19 @@ export function writeEachTag(url: string, signal: AbortSignal, handlers: WriteEa
       },
       () => {
         writing = false;
-        handlers.failed('The tag would not take this key. It may be too small: a key from an NTAG 216 needs an NTAG 216 tag.');
+        handlers.failed(t('nfc.tooSmall'));
       },
     );
   });
   reader.addEventListener('readingerror', () => {
     if (!writing && !signal.aborted) {
-      handlers.failed('The tag could not be read. Hold it still and try again.');
+      handlers.failed(t('nfc.notRead'));
     }
   });
   reader.scan({ signal: scan.signal }).catch((error: unknown) => {
     // A stop aborts the scan on purpose; that is not a failure.
     if (!signal.aborted) {
-      handlers.failed(error instanceof Error ? error.message : 'Could not start NFC.');
+      handlers.failed(error instanceof Error ? error.message : t('nfc.couldNotStart'));
     }
   });
 }
@@ -319,11 +321,11 @@ export function readRawTag(signal: AbortSignal): Promise<RawTagDump> {
     });
     reader.addEventListener('readingerror', () => {
       if (!read) {
-        finish(() => reject(new Error('The tag could not be read. Hold it still and try again.')));
+        finish(() => reject(new Error(t('nfc.notRead'))));
       }
     });
     reader.scan({ signal: scan.signal }).catch((error: unknown) => {
-      finish(() => reject(error instanceof Error ? error : new Error('Could not start NFC.')));
+      finish(() => reject(error instanceof Error ? error : new Error(t('nfc.couldNotStart'))));
     });
   });
 }

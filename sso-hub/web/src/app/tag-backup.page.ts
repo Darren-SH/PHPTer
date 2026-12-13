@@ -5,48 +5,48 @@ import { NfcCancelled, NfcOccupied, nfcSupported, readTagUrl, writeTagUrl } from
 import { proofFromTagUrl, TagProof } from './tag-proof';
 import { ViewerService } from './viewer';
 import { tagToWords, wordsToTag } from './tag-backup';
+import { TranslatePipe, t } from './i18n';
 
 /** /backup: the whole key of a tag as words, and writing a tag back from those words. */
 @Component({
   selector: 'app-tag-backup',
-  imports: [RouterLink],
+  imports: [RouterLink, TranslatePipe],
   template: `
     <section class="backup">
-      <h1>Tag backup</h1>
+      <h1>{{ 'menu.tagBackup' | t }}</h1>
       <p class="note">
-        These words are the tag's key. Anyone with them can sign in as you, and they open the password vault
-        too. Keep them somewhere only you can reach. The vault key is not backed up separately.
+        {{ 'backup.note' | t }}
       </p>
       @if (message()) {
         <p class="message" role="status">{{ message() }}</p>
       }
 
       @if (!viewer.viewer()) {
-        <p>Sign in first. <a routerLink="/login">Sign in</a></p>
+        <p>{{ 'backup.signInFirst' | t }} <a routerLink="/login">{{ 'menu.signIn' | t }}</a></p>
       } @else {
         <div class="card">
-          <h2>Back up a tag</h2>
-          <p>Tap the tag you want to back up. The words show its whole key.</p>
-          <button type="button" [disabled]="busy() || !nfc" (click)="backUp()">{{ busy() ? 'Waiting for tag…' : 'Tap tag' }}</button>
+          <h2>{{ 'backup.backUpTitle' | t }}</h2>
+          <p>{{ 'backup.backUpHint' | t }}</p>
+          <button type="button" [disabled]="busy() || !nfc" (click)="backUp()">{{ busy() ? ('common.waitingForTag' | t) : ('common.tapTag' | t) }}</button>
           @if (words(); as list) {
-            <p><strong>{{ list.length }} words</strong> for tag format {{ shown()?.formatVersion }}, key id <code>{{ shown()?.keyId }}</code>, key of {{ shown() ? keyBytes(shown()!) : 0 }} bytes. The format and key id are inside the words, so you do not need to write them separately. Write the words down in this order.</p>
+            <p><strong>{{ 'backup.wordCount' | t: { count: list.length } }}</strong> {{ 'backup.forFormat' | t: { format: shown()?.formatVersion ?? '', keyId: shown()?.keyId ?? '', bytes: shown() ? keyBytes(shown()!) : 0 } }} {{ 'backup.formatNote' | t }}</p>
             <ol class="words">@for (w of list; track $index) { <li>{{ w }}</li> }</ol>
           }
         </div>
 
         <div class="card">
-          <h2>Restore a tag from words</h2>
-          <p>Paste the words in order. Numbers at the start of lines are fine.</p>
-          <textarea rows="6" aria-label="Backup words" [value]="restoreText()" (input)="restoreText.set(val($event))"></textarea>
-          <button type="button" [disabled]="busy() || !nfc" (click)="check()">Check words</button>
+          <h2>{{ 'backup.restoreTitle' | t }}</h2>
+          <p>{{ 'backup.restoreHint' | t }}</p>
+          <textarea rows="6" [attr.aria-label]="'backup.wordsAria' | t" [value]="restoreText()" (input)="restoreText.set(val($event))"></textarea>
+          <button type="button" [disabled]="busy() || !nfc" (click)="check()">{{ 'backup.checkWords' | t }}</button>
           @if (restored(); as r) {
-            <p>Ready: tag format {{ r.formatVersion }}, key id <code>{{ r.keyId }}</code>, key of {{ keyBytes(r) }} bytes.</p>
-            <p>Hold a blank tag to the phone and write. A tag that already signs someone in asks before it is overwritten.</p>
-            <button type="button" [disabled]="busy()" (click)="write(false)">Write to tag</button>
+            <p>{{ 'backup.ready' | t: { format: r.formatVersion, keyId: r.keyId, bytes: keyBytes(r) } }}</p>
+            <p>{{ 'backup.holdBlank' | t }}</p>
+            <button type="button" [disabled]="busy()" (click)="write(false)">{{ 'backup.writeToTag' | t }}</button>
             @if (confirmOverwrite()) {
-              <p role="alert">This tag already signs someone in. Overwriting it stops that sign-in from working. Overwrite it?</p>
-              <button type="button" class="danger" [disabled]="busy()" (click)="write(true)">Overwrite tag</button>
-              <button type="button" class="secondary" (click)="confirmOverwrite.set(false)">Cancel</button>
+              <p role="alert">{{ 'register.overwriteQuestion' | t }}</p>
+              <button type="button" class="danger" [disabled]="busy()" (click)="write(true)">{{ 'backup.overwrite' | t }}</button>
+              <button type="button" class="secondary" (click)="confirmOverwrite.set(false)">{{ 'common.cancel' | t }}</button>
             }
           }
         </div>
@@ -102,7 +102,7 @@ export class TagBackupPage implements OnDestroy {
     try {
       const url = await readTagUrl(this.abort!.signal);
       const proof = proofFromTagUrl(url, location.origin);
-      if (!proof) throw new Error('That tag does not belong to this sign-in service.');
+      if (!proof) throw new Error(t('errors.tagNotForService'));
       this.words.set(await tagToWords(proof));
       this.shown.set(proof);
     } catch (error) {
@@ -134,7 +134,7 @@ export class TagBackupPage implements OnDestroy {
       const url = new URL(`t/${proof.formatVersion}${proof.keyId}#${proof.secret}`, document.baseURI).href;
       await writeTagUrl(url, this.abort!.signal, overwrite);
       this.confirmOverwrite.set(false);
-      this.message.set('Written. Tap the tag to check it reads back the same key.');
+      this.message.set(t('backup.written'));
       await this.checkWritten(proof);
     } catch (error) {
       if (error instanceof NfcOccupied) {
@@ -150,7 +150,7 @@ export class TagBackupPage implements OnDestroy {
   private async checkWritten(proof: TagProof): Promise<void> {
     const url = await readTagUrl(this.abort!.signal);
     const read = proofFromTagUrl(url, location.origin);
-    this.message.set(read && read.secret === proof.secret ? 'Done. The tag holds the restored key.' : 'The tag does not hold the restored key. Write it again.');
+    this.message.set(read && read.secret === proof.secret ? t('backup.done') : t('backup.notHeld'));
   }
 
   private restart(): void {

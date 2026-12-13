@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PHPTer\SsoHub\Admin;
 
+use PHPTer\SsoHub\Support\Lang;
 use InvalidArgumentException;
 use PHPTer\SsoHub\Config;
 use PHPTer\SsoHub\Support\Clock;
@@ -53,11 +54,11 @@ final class WebsiteAdmin
     {
         $name = trim($name);
         if ($name === '' || mb_strlen($name) > 100) {
-            throw new InvalidArgumentException('Give the website a name of 1 to 100 characters.');
+            throw new InvalidArgumentException(Lang::t('site.nameLength'));
         }
         // Reserved names are compared after trimming and ignoring case, so "sso hub" cannot stand in for the built-in row.
         if (mb_strtolower($name) === mb_strtolower(self::BUILTIN_NAME)) {
-            throw new InvalidArgumentException('That name is reserved for the built-in ' . $this->shownName(self::BUILTIN_NAME) . ' website. Choose another name.');
+            throw new InvalidArgumentException(Lang::t('site.nameReserved', ['name' => $this->shownName(self::BUILTIN_NAME)]));
         }
         $urls = $this->validUrls($returnUrls);
         $start = $this->validStartUrl($startUrl);
@@ -108,7 +109,7 @@ final class WebsiteAdmin
         $name = $this->pdo->prepare('SELECT name FROM websites WHERE id = ?');
         $name->execute([$id]);
         if ((string) $name->fetchColumn() === self::BUILTIN_NAME) {
-            throw new InvalidArgumentException('The ' . $this->shownName(self::BUILTIN_NAME) . ' website is built in and cannot be deleted.');
+            throw new InvalidArgumentException(Lang::t('site.builtIn', ['name' => $this->shownName(self::BUILTIN_NAME)]));
         }
 
         $references = 0;
@@ -118,7 +119,7 @@ final class WebsiteAdmin
             $references += (int) $count->fetchColumn();
         }
         if ($references > 0) {
-            throw new InvalidArgumentException('This website still has users, sign-ins or invites. Disable it instead of deleting it.');
+            throw new InvalidArgumentException(Lang::t('site.inUse'));
         }
 
         $this->pdo->prepare('DELETE FROM websites WHERE id = ?')->execute([$id]);
@@ -180,12 +181,12 @@ final class WebsiteAdmin
         $stmt->execute([$userId]);
         $row = $stmt->fetch();
         if ($row === false) {
-            throw new InvalidArgumentException("No user with id {$userId}");
+            throw new InvalidArgumentException(Lang::t('site.noUser', ['id' => $userId]));
         }
         if (!$admin && (int) $row['is_admin'] === 1) {
             $count = (int) $this->pdo->query('SELECT COUNT(*) FROM users WHERE is_admin = 1 AND deleted_at IS NULL')->fetchColumn();
             if ($count <= 1) {
-                throw new InvalidArgumentException('The last administrator cannot be removed.');
+                throw new InvalidArgumentException(Lang::t('site.lastAdmin'));
             }
         }
         $this->pdo->prepare('UPDATE users SET is_admin = ? WHERE id = ?')->execute([$admin ? 1 : 0, $userId]);
@@ -198,7 +199,7 @@ final class WebsiteAdmin
             return null;
         }
         if (!preg_match('#\Ahttps?://[^/?\#]+(/[^?\#]*)?\z#', $url)) {
-            throw new InvalidArgumentException("Start URL must be an absolute http(s) URL: {$url}");
+            throw new InvalidArgumentException(Lang::t('site.startUrlInvalid', ['url' => $url]));
         }
 
         return $url;
@@ -214,7 +215,7 @@ final class WebsiteAdmin
         $urls = array_values(array_filter(array_map('trim', $returnUrls), static fn (string $u): bool => $u !== ''));
         foreach ($urls as $url) {
             if (!preg_match('#\Ahttps?://[^/?\#]+(/[^?\#]*)?\z#', $url)) {
-                throw new InvalidArgumentException("Return URL must be an absolute http(s) URL: {$url}");
+                throw new InvalidArgumentException(Lang::t('site.returnUrlInvalid', ['url' => $url]));
             }
         }
 
@@ -241,7 +242,7 @@ final class WebsiteAdmin
         $stmt = $this->pdo->prepare('SELECT 1 FROM websites WHERE id = ?');
         $stmt->execute([$id]);
         if ($stmt->fetch() === false) {
-            throw new InvalidArgumentException("No website with id {$id}");
+            throw new InvalidArgumentException(Lang::t('site.noWebsite', ['id' => $id]));
         }
     }
 }

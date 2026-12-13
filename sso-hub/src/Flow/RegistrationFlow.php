@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PHPTer\SsoHub\Flow;
 
+use PHPTer\SsoHub\Support\Lang;
 use DateTimeImmutable;
 use DateTimeZone;
 use PHPTer\SsoHub\Auth\RateLimiter;
@@ -51,13 +52,13 @@ final class RegistrationFlow
 
         $limited = $this->limiter->hit('invite:' . $websiteId, self::CREATE_LIMIT, self::CREATE_WINDOW_MS);
         if ($limited !== null) {
-            throw new AppError('RATE_LIMITED', 'Too many invites. Try again later.', ['retryAfter' => (int) ceil($limited / 1000)]);
+            throw new AppError('RATE_LIMITED', Lang::t('registration.tooManyInvites'), ['retryAfter' => (int) ceil($limited / 1000)]);
         }
 
         $display = trim($username);
         $norm = mb_strtolower($display);
         if (!preg_match('/\A[a-z0-9][a-z0-9._-]{1,30}[a-z0-9]\z/', $norm)) {
-            throw new AppError('BAD_USER_INPUT', 'Usernames are 3 to 32 characters: letters, digits, dot, dash or underscore.');
+            throw new AppError('BAD_USER_INPUT', Lang::t('registration.usernameRules'));
         }
         // An existing username is allowed here: the invite can then be used to link that account (see link()).
         // A new account still cannot take a taken username (complete() checks).
@@ -92,7 +93,7 @@ final class RegistrationFlow
     {
         $row = $this->activeInvite($token);
         if ($row === null) {
-            throw new AppError('FLOW_EXPIRED', 'This registration link has expired or was already used.');
+            throw new AppError('FLOW_EXPIRED', Lang::t('registration.linkExpiredOrUsed'));
         }
 
         return [
@@ -112,7 +113,7 @@ final class RegistrationFlow
     public function complete(string $token, array $proof, string $model): array
     {
         if (!isset(self::MODEL_BYTES[$model]) || strlen($proof['secret']) !== self::MODEL_BYTES[$model]) {
-            throw new AppError('BAD_USER_INPUT', 'The tag size does not match the chosen model.');
+            throw new AppError('BAD_USER_INPUT', Lang::t('registration.tagSizeMismatch'));
         }
         $pepper = $this->peppers[$proof['keyId']] ?? null;
         if ($pepper === null) {
@@ -124,10 +125,10 @@ final class RegistrationFlow
         try {
             $row = $this->activeInvite($token);
             if ($row === null) {
-                throw new AppError('FLOW_EXPIRED', 'This registration link has expired or was already used.');
+                throw new AppError('FLOW_EXPIRED', Lang::t('registration.linkExpiredOrUsed'));
             }
             if ($this->usernameTaken((string) $row['username_norm'])) {
-                throw new AppError('BAD_USER_INPUT', 'That username was taken after the invite was created.');
+                throw new AppError('BAD_USER_INPUT', Lang::t('registration.usernameTaken'));
             }
 
             $userId = Tokens::random(32);
@@ -137,7 +138,7 @@ final class RegistrationFlow
             );
             $claimed->execute([$now, Tokens::hash($token), $now]);
             if ($claimed->rowCount() !== 1) {
-                throw new AppError('FLOW_EXPIRED', 'This registration link has expired or was already used.');
+                throw new AppError('FLOW_EXPIRED', Lang::t('registration.linkExpiredOrUsed'));
             }
 
             try {
@@ -150,7 +151,7 @@ final class RegistrationFlow
                 ]);
             } catch (\PDOException) {
                 // The secret is already on another account (or the username was just taken).
-                throw new AppError('BAD_USER_INPUT', 'This tag is already registered. Use a blank tag.');
+                throw new AppError('BAD_USER_INPUT', Lang::t('registration.tagRegistered'));
             }
 
             $this->pdo->prepare('UPDATE registration_invites SET user_id = ? WHERE token_hash = ?')
@@ -180,7 +181,7 @@ final class RegistrationFlow
         try {
             $row = $this->activeInvite($token);
             if ($row === null) {
-                throw new AppError('FLOW_EXPIRED', 'This registration link has expired or was already used.');
+                throw new AppError('FLOW_EXPIRED', Lang::t('registration.linkExpiredOrUsed'));
             }
             $stmt = $this->pdo->prepare('SELECT username FROM users WHERE id = ? AND deleted_at IS NULL');
             $stmt->execute([$userId]);
@@ -195,7 +196,7 @@ final class RegistrationFlow
             );
             $claimed->execute([$now, $userId, Tokens::hash($token), $now]);
             if ($claimed->rowCount() !== 1) {
-                throw new AppError('FLOW_EXPIRED', 'This registration link has expired or was already used.');
+                throw new AppError('FLOW_EXPIRED', Lang::t('registration.linkExpiredOrUsed'));
             }
             $this->addMembership($userId, (string) $row['website_id'], $now);
 
@@ -238,7 +239,7 @@ final class RegistrationFlow
         $stmt->execute([$websiteId]);
         $row = $stmt->fetch();
         if ($row === false || (int) $row['can_create_users'] !== 1) {
-            throw new AppError('FORBIDDEN', 'This website may not create users.');
+            throw new AppError('FORBIDDEN', Lang::t('registration.siteCannotCreate'));
         }
     }
 

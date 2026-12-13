@@ -6,6 +6,7 @@ import { hubUrl } from './hub-url';
 import { keyFromRaw, openWith, sealWith, b64uEncode, b64uDecode, KeyPurpose } from './tag-keys';
 import { COMPLETE_PROXY_TAP, PROXY_TAP_INFO, PROXY_TAP_RESULT, START_PROXY_TAP } from './queries';
 import { rawKeyFromTag } from './tag-keys';
+import { t } from './i18n';
 
 export interface ProxyQr { dataUrl: string; url: string; }
 
@@ -58,7 +59,7 @@ export async function requestKeyByPhone(
         return openWith(kKey, res.proxyTapResult);
       }
     }
-    throw new Error('The phone did not finish in time. Try again.');
+    throw new Error(t('proxy.timeout'));
   } finally {
     channel?.close();
   }

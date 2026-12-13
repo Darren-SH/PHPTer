@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PHPTer\SsoHub\Flow;
 
+use PHPTer\SsoHub\Support\Lang;
 use PHPTer\SsoHub\Support\AppError;
 use PHPTer\SsoHub\Support\Clock;
 use PHPTer\SsoHub\Support\Tokens;
@@ -33,7 +34,7 @@ final class SiteFlow
     public function createLoginRequest(string $websiteId, string $returnUrl, string $state): array
     {
         if (strlen($state) < 16 || strlen($state) > 256 || !preg_match('/\A[\x21-\x7E]+\z/', $state)) {
-            throw new AppError('BAD_USER_INPUT', 'state must be 16 to 256 printable characters.');
+            throw new AppError('BAD_USER_INPUT', Lang::t('signIn.stateInvalid'));
         }
 
         $stmt = $this->pdo->prepare('SELECT return_urls, deleted_at FROM websites WHERE id = ?');
@@ -41,7 +42,7 @@ final class SiteFlow
         $site = $stmt->fetch();
         $allowed = $site === false ? null : json_decode((string) $site['return_urls'], true);
         if ($site === false || $site['deleted_at'] !== null || !is_array($allowed) || !in_array($returnUrl, $allowed, true)) {
-            throw new AppError('FORBIDDEN', 'This return URL is not registered for this website.');
+            throw new AppError('FORBIDDEN', Lang::t('signIn.returnUrlUnregistered'));
         }
 
         $now = $this->clock->nowMs();
@@ -68,7 +69,7 @@ final class SiteFlow
     public function exchangeCode(string $websiteId, string $code): array
     {
         if (!preg_match('/\A[A-Za-z0-9_-]{43}\z/', $code)) {
-            throw new AppError('FLOW_EXPIRED', 'This sign-in code is not valid.');
+            throw new AppError('FLOW_EXPIRED', Lang::t('signIn.codeInvalid'));
         }
 
         $stmt = $this->pdo->prepare(
@@ -84,18 +85,18 @@ final class SiteFlow
             || $row['status'] !== 'approved'
             || (int) $row['completed_at'] + self::CODE_TTL_MS <= $now
         ) {
-            throw new AppError('FLOW_EXPIRED', 'This sign-in code is not valid.');
+            throw new AppError('FLOW_EXPIRED', Lang::t('signIn.codeInvalid'));
         }
 
         $user = $this->activeUser((string) $row['user_id']);
         if ($user === null) {
-            throw new AppError('FLOW_EXPIRED', 'This sign-in code is not valid.');
+            throw new AppError('FLOW_EXPIRED', Lang::t('signIn.codeInvalid'));
         }
 
         $mark = $this->pdo->prepare("UPDATE login_requests SET status = 'used' WHERE id = ? AND status = 'approved'");
         $mark->execute([$row['id']]);
         if ($mark->rowCount() !== 1) {
-            throw new AppError('FLOW_EXPIRED', 'This sign-in code has already been used.');
+            throw new AppError('FLOW_EXPIRED', Lang::t('signIn.codeUsed'));
         }
 
         return $user;

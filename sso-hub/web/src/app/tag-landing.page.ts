@@ -5,6 +5,7 @@ import { HubApi } from './hub-api';
 import { COMPLETE_EXPECTED_SIGN_IN, EXPECTED_SIGN_IN, LoginResultData, VERIFY_TAG } from './queries';
 import { proofFromRoute, TagProof } from './tag-proof';
 import { offerTapHere } from './proxy-tap';
+import { TranslatePipe, t } from './i18n';
 
 /**
  * /t/:fmt#secret, opened when a phone reads the tag's link (design §6.2, iPhone path).
@@ -15,24 +16,25 @@ import { offerTapHere } from './proxy-tap';
  */
 @Component({
   selector: 'app-tag-landing',
+  imports: [TranslatePipe],
   template: `
     <section class="card">
-      <h1>Signing in</h1>
+      <h1>{{ 'landing.title' | t }}</h1>
       @if (state() === 'working') {
-        <p>Checking your tag…</p>
+        <p>{{ 'landing.checking' | t }}</p>
       } @else if (state() === 'confirm') {
-        <p role="status">Sign in to <strong>{{ siteName() }}</strong>?</p>
+        <p role="status">{{ 'landing.confirmSite' | t: { site: siteName() } }}</p>
         <p>
-          <button type="button" (click)="confirm()">Continue</button>
-          <button type="button" class="secondary" (click)="cancel()">Cancel</button>
+          <button type="button" (click)="confirm()">{{ 'landing.continue' | t }}</button>
+          <button type="button" class="secondary" (click)="cancel()">{{ 'common.cancel' | t }}</button>
         </p>
       } @else {
         <p role="status">{{ message() }}</p>
         @if (state() === 'done' || state() === 'error') {
           <p>
-            <button type="button" (click)="closeTab()">Close</button>
+            <button type="button" (click)="closeTab()">{{ 'landing.close' | t }}</button>
             @if (closeRefused()) {
-              <span class="hint">Your browser kept this tab open. Close it yourself.</span>
+              <span class="hint">{{ 'landing.closeRefused' | t }}</span>
             }
           </p>
         }
@@ -61,7 +63,7 @@ export class TagLandingPage implements OnInit {
 
     const proof = proofFromRoute(fmt, secret);
     if (!proof) {
-      this.fail('This link is not a valid tag.');
+      this.fail(t('landing.notValidTag'));
 
       return;
     }
@@ -82,7 +84,7 @@ export class TagLandingPage implements OnInit {
     // A page in this browser that is waiting for a key (backup, restore, vault) takes the tap; no hub sign-in is made.
     if (await offerTapHere(proof)) {
       this.state.set('done');
-      this.message.set('Done. Go back to the page in this browser. It continues on its own.');
+      this.message.set(t('landing.doneBack'));
 
       return;
     }
@@ -91,7 +93,7 @@ export class TagLandingPage implements OnInit {
       const data = await this.api.request<{ verifyTag: LoginResultData }>(VERIFY_TAG, { input: proof });
       // Signed in to the hub: show the account on the sign-in page, which also offers sign-out.
       this.state.set('done');
-      this.message.set(`Signed in as ${data.verifyTag.user.username}. Opening your account…`);
+      this.message.set(t('landing.signedInOpening', { username: data.verifyTag.user.username }));
       await this.router.navigateByUrl('/login', { replaceUrl: true });
     } catch (error) {
       this.fail(messageFor(error));
