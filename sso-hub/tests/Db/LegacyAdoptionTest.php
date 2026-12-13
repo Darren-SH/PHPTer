@@ -20,6 +20,7 @@ final class LegacyAdoptionTest extends TestCase
 {
     private const REAL_MIGRATIONS = __DIR__ . '/../../migrations';
     private const BASELINE = '0001_baseline.sql';
+    private const PRELOADED = '0002_preloaded_keys.sql';
 
     private string $scratch;
     private ?PDO $pdo = null;
@@ -50,9 +51,10 @@ final class LegacyAdoptionTest extends TestCase
         $this->open();
         $migrator = new Migrator($this->pdo, self::REAL_MIGRATIONS);
 
-        $this->assertSame([self::BASELINE], $migrator->migrate());
+        $this->assertSame([self::BASELINE, self::PRELOADED], $migrator->migrate());
         $this->assertSame([], $migrator->adoptedByLastRun());
         $this->assertTrue($this->tableExists('websites'));
+        $this->assertTrue($this->tableExists('preloaded_keys'));
         $this->assertSame(self::BASELINE, $this->pdo->query('SELECT name FROM schema_migrations')->fetchColumn());
     }
 
@@ -60,15 +62,19 @@ final class LegacyAdoptionTest extends TestCase
     {
         $this->open();
         (new Migrator($this->pdo, self::REAL_MIGRATIONS))->migrate();
-        // Make the database look like the live hub: the baseline row is gone and the 13 legacy rows are recorded.
+        // Make the database look like the live hub: it has the baseline tables but not preloaded_keys, and only the
+        // 13 legacy rows are recorded.
         $this->pdo->exec('DELETE FROM schema_migrations');
+        $this->pdo->exec('DROP TABLE preloaded_keys');
         $this->insertLegacyRows(Migrator::LEGACY_CHAIN);
         $tablesBefore = $this->tableNames();
 
         $migrator = new Migrator($this->pdo, self::REAL_MIGRATIONS);
-        $this->assertSame([], $migrator->migrate(), 'the baseline must not be run again');
+        $this->assertSame([self::PRELOADED], $migrator->migrate(), 'only the new table is applied; the baseline is not run again');
         $this->assertSame([self::BASELINE], $migrator->adoptedByLastRun());
-        $this->assertSame($tablesBefore, $this->tableNames(), 'adoption must not create or drop any table');
+        $expected = array_merge($tablesBefore, ['preloaded_keys']);
+        sort($expected);
+        $this->assertSame($expected, $this->tableNames(), 'adoption creates only the new table');
 
         $states = $migrator->status();
         $byName = array_column($states, 'state', 'name');
@@ -76,7 +82,7 @@ final class LegacyAdoptionTest extends TestCase
         foreach (Migrator::LEGACY_CHAIN as $name) {
             $this->assertSame('applied', $byName[$name], $name . ' must show as applied');
         }
-        $this->assertCount(14, $states);
+        $this->assertCount(15, $states);
         $notes = array_column($states, 'note', 'name');
         $this->assertSame('adopted, not run', $notes[self::BASELINE]);
         $this->assertSame([], $migrator->migrate(), 'a second run adopts and applies nothing');

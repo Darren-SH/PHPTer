@@ -11,6 +11,7 @@ use GraphQL\Type\Definition\Type;
 use GraphQL\Type\Schema as GraphQLSchema;
 use InvalidArgumentException;
 use PHPTer\SsoHub\Admin\WebsiteAdmin;
+use PHPTer\SsoHub\Flow\PreloadFlow;
 use PHPTer\SsoHub\Flow\ProxyTapFlow;
 use PHPTer\SsoHub\Auth\SessionService;
 use PHPTer\SsoHub\Auth\TagUrl;
@@ -42,6 +43,7 @@ final class Schema
         private readonly RateLimiter $limiter,
         private readonly RegistrationFlow $registration,
         private readonly ProxyTapFlow $proxy,
+        private readonly PreloadFlow $preload,
     ) {
     }
 
@@ -239,6 +241,32 @@ final class Schema
             ],
         ]);
 
+        $tagKey = new ObjectType([
+            'name' => 'TagKey',
+            'fields' => [
+                'formatVersion' => Type::nonNull(Type::int()),
+                'keyId' => Type::nonNull(Type::string()),
+            ],
+        ]);
+
+        $preloadedKey = new ObjectType([
+            'name' => 'PreloadedKey',
+            'fields' => [
+                'id' => Type::nonNull(Type::id()),
+                'status' => Type::nonNull(Type::string()),
+                'createdAt' => Type::nonNull(Type::string()),
+                'username' => Type::string(),
+            ],
+        ]);
+
+        $preloadedAccount = new ObjectType([
+            'name' => 'PreloadedAccount',
+            'fields' => [
+                'userId' => Type::nonNull(Type::id()),
+                'username' => Type::nonNull(Type::string()),
+            ],
+        ]);
+
         $tagProof = new InputObjectType([
             'name' => 'TagProofInput',
             'fields' => [
@@ -251,6 +279,26 @@ final class Schema
         $query = new ObjectType([
             'name' => 'Query',
             'fields' => [
+                'currentTagKey' => [
+                    'type' => Type::nonNull($tagKey),
+                    'resolve' => fn (mixed $root, array $args): array => [
+                        'formatVersion' => RegistrationFlow::FORMAT_VERSION,
+                        'keyId' => $this->registration->currentKeyId(),
+                    ],
+                ],
+                'preloadedKeyStatus' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'args' => ['input' => Type::nonNull($tagProof)],
+                    'resolve' => fn (mixed $root, array $args): bool => $this->preload->isClaimable($this->proofFrom($args['input'])),
+                ],
+                'preloadedKeys' => [
+                    'type' => Type::nonNull(Type::listOf(Type::nonNull($preloadedKey))),
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $this->requireAdmin($ctx);
+
+                        return $this->preload->list($this->hubSiteId());
+                    },
+                ],
                 'registrationInvite' => [
                     'type' => $registrationInfo,
                     'args' => ['token' => Type::nonNull(Type::string())],
@@ -586,6 +634,39 @@ final class Schema
                         return $this->registration->createInvite($siteId, (string) $args['username']);
                     },
                 ],
+                'reservePreloadedKey' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'args' => ['input' => Type::nonNull($tagRegistration)],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): bool {
+                        $this->requireAdmin($ctx);
+                        $input = $args['input'];
+                        $this->preload->reserve($this->hubSiteId(), $this->proofFrom($input), (string) $input['model']);
+
+                        return true;
+                    },
+                ],
+                'revokePreloadedKey' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'args' => ['id' => Type::nonNull(Type::id())],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): bool {
+                        $this->requireAdmin($ctx);
+                        $this->preload->revoke($this->hubSiteId(), (string) $args['id']);
+
+                        return true;
+                    },
+                ],
+                'claimPreloadedKey' => [
+                    'type' => Type::nonNull($preloadedAccount),
+                    'args' => [
+                        'input' => Type::nonNull($tagProof),
+                        'username' => Type::nonNull(Type::string()),
+                    ],
+                    'resolve' => fn (mixed $root, array $args): array => $this->preload->claim(
+                        $this->hubSiteId(),
+                        $this->proofFrom($args['input']),
+                        (string) $args['username'],
+                    ),
+                ],
                 'setWebsiteEnabled' => [
                     'type' => Type::nonNull(Type::boolean()),
                     'args' => ['id' => Type::nonNull(Type::id()), 'enabled' => Type::nonNull(Type::boolean())],
@@ -748,6 +829,11 @@ final class Schema
         } catch (InvalidArgumentException $e) {
             throw new AppError('BAD_USER_INPUT', $e->getMessage());
         }
+    }
+
+    private function hubSiteId(): string
+    {
+        return (new WebsiteAdmin($this->pdo, $this->clock))->hubSiteId();
     }
 
     /** Admin pages need a signed-in hub account with is_admin set. */

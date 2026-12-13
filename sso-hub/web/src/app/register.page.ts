@@ -229,7 +229,7 @@ export class RegisterPage implements OnInit, OnDestroy {
 }
 
 /** Random secret of the given length, base64url without padding. */
-function randomSecret(bytes: number): string {
+export function randomSecret(bytes: number): string {
   const raw = crypto.getRandomValues(new Uint8Array(bytes));
   let binary = '';
   raw.forEach((byte) => (binary += String.fromCharCode(byte)));

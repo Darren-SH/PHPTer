@@ -54,7 +54,7 @@ final class MigrationParityTest extends TestCase
         $sqlite = $this->fileNames('sqlite');
         $mysql = $this->fileNames('mysql');
 
-        $this->assertSame(['0001_baseline.sql'], $sqlite);
+        $this->assertSame(['0001_baseline.sql', '0002_preloaded_keys.sql'], $sqlite);
         $this->assertSame($sqlite, $mysql);
     }
 
