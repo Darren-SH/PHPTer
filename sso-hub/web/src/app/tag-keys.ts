@@ -2,8 +2,8 @@
 // Vault key and backup key are the same bytes whether they are derived here or on the phone.
 import { b64uDecode, b64uEncode } from './vault-crypto';
 
-export type KeyPurpose = 'backup' | 'vault';
-const INFO: Record<KeyPurpose, string> = { backup: 'PHPTER/v1/backup', vault: 'PHPTER/v1/vault' };
+export type KeyPurpose = 'backup' | 'vault' | 'mydata';
+const INFO: Record<KeyPurpose, string> = { backup: 'PHPTER/v1/backup', vault: 'PHPTER/v1/vault', mydata: 'PHPTER/v1/mydata-backup' };
 
 /** 32 bytes derived from the tag secret (HKDF-SHA256). Identical to deriveKey(AES-GCM 256) with the same info. */
 export async function rawKeyFromTag(purpose: KeyPurpose, tagSecret: string): Promise<Uint8Array> {

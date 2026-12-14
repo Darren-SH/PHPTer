@@ -20,7 +20,8 @@ use PDO;
 final class ProxyTapFlow
 {
     public const MINUTES = 5;
-    public const PURPOSES = ['backup', 'vault'];
+    /** 'mydata' is the My Data backup key. Only the account's own tag can complete it. */
+    public const PURPOSES = ['backup', 'vault', 'mydata'];
     private const BLOB = '/\A[A-Za-z0-9_-]{16,512}\z/';
 
     public function __construct(

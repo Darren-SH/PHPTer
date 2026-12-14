@@ -496,6 +496,40 @@ final class GraphqlTest extends DbTestCase
         self::assertSame($blob, $got['data']['proxyTapResult']);
     }
 
+    public function testAMyDataBackupTapCanOnlyBeCompletedByTheAccountsOwnTag(): void
+    {
+        $ownerSecret = str_repeat('m', 45);
+        $otherSecret = str_repeat('n', 45);
+        foreach ([['own-md', $ownerSecret], ['other-md', $otherSecret]] as [$id, $secret]) {
+            $this->pdo->prepare(
+                'INSERT INTO users (id, username, username_norm, website_id, tag_format_version, tag_model,
+                    tag_pepper_kid, tag_secret_hash, created_at, deleted_at, backup_key)
+                 VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, NULL, 0)'
+            )->execute([$id, $id, $id, 'site1', 'NTAG213', 'a7', TagVerifier::digest($this->pepper, $secret), 1]);
+        }
+
+        $owner = new RequestContext('203.0.113.7', $this->sessions->create('own-md'));
+        $phone = new RequestContext('198.51.100.10', null);
+        $blob = str_repeat('D', 64);
+
+        $started = $this->execute('mutation($p: String!) { startProxyTap(purpose: $p) }', ['p' => 'mydata'], $owner);
+        self::assertArrayNotHasKey("errors", $started, "the mydata purpose must be accepted");
+
+        $otherTry = $this->execute(
+            'mutation($id: ID!, $input: TagProofInput!, $blob: String!) { completeProxyTap(id: $id, input: $input, blob: $blob) }',
+            ['id' => $started['data']['startProxyTap'], 'input' => $this->tagInput($otherSecret), 'blob' => $blob],
+            $phone,
+        );
+        self::assertArrayHasKey('errors', $otherTry, 'another account must not complete a My Data backup tap');
+
+        $ownTry = $this->execute(
+            'mutation($id: ID!, $input: TagProofInput!, $blob: String!) { completeProxyTap(id: $id, input: $input, blob: $blob) }',
+            ['id' => $started['data']['startProxyTap'], 'input' => $this->tagInput($ownerSecret), 'blob' => $blob],
+            $phone,
+        );
+        self::assertArrayNotHasKey('errors', $ownTry, 'the account\'s own tag completes its My Data backup tap');
+    }
+
     public function testAWaitingBrowserCompletesASiteSignInWithATapAndNoHubSession(): void
     {
         $this->addLoginRequest('req1');

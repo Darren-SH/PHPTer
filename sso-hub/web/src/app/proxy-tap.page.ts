@@ -61,7 +61,7 @@ export class ProxyTapPage implements OnInit {
     if (this.hasKey) {
       try {
         const info = await this.api.request<{ proxyTapInfo: string }>(PROXY_TAP_INFO, { id: this.id });
-        this.purposeText.set(info.proxyTapInfo === 'vault' ? t('proxy.purposeVault') : t('proxy.purposeBackup'));
+        this.purposeText.set(info.proxyTapInfo === 'vault' ? t('proxy.purposeVault') : info.proxyTapInfo === 'mydata' ? t('proxy.purposeMyData') : t('proxy.purposeBackup'));
       } catch (error) {
         this.message.set(messageFor(error));
         this.hasKey = false;

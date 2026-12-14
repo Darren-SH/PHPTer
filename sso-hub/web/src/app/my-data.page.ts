@@ -16,6 +16,9 @@ import { renderMarkdown } from './my-data-md';
 import { generatePassword, PASSWORD_MAX, PASSWORD_MIN } from './password-gen';
 import { generateKey, importPrivateKey, KEY_TYPES, KeyType } from './sshkey-crypto';
 import { ViewerService } from './viewer';
+import {
+  deriveMyDataBackupKey, gatherBackup, openBackup as readBackupParts, readBackup, sealBackup,
+} from './mydata-backup';
 import { TranslatePipe, t } from './i18n';
 
 type Cipher = { iv: string; ct: string };
@@ -85,6 +88,8 @@ const dec = new TextDecoder();
           <button type="button" (click)="newKey('generate')">{{ 'mydata.generateKey' | t }}</button>
           <button type="button" (click)="newKey('import')">{{ 'mydata.importKey' | t }}</button>
           <label class="button secondary">{{ 'mydata.upload' | t }}<input type="file" hidden (change)="upload($event)"></label>
+          <button type="button" class="secondary" (click)="openBackupDialog('backup')">{{ 'mydata.backupButton' | t }}</button>
+          <button type="button" class="secondary" (click)="openBackupDialog('restore')">{{ 'mydata.restoreButton' | t }}</button>
           <span class="spacer"></span>
           <button type="button" class="secondary" (click)="lock()">{{ 'mydata.lock' | t }}</button>
         </div>
@@ -130,6 +135,39 @@ const dec = new TextDecoder();
           </div>
         }
         <p class="hint">{{ 'mydata.encryptedNote' | t }}</p>
+      }
+
+      @if (backupMode(); as mode) {
+        <div class="backdrop" (click)="closeBackup()">
+          <div class="dialog" role="dialog" aria-modal="true" [attr.aria-label]="(mode === 'backup' ? 'mydata.backupTitle' : 'mydata.restoreTitle') | t" (click)="$event.stopPropagation()">
+            <h2>{{ (mode === 'backup' ? 'mydata.backupTitle' : 'mydata.restoreTitle') | t }}</h2>
+            @if (backupKey() === null) {
+              <p class="hint">{{ 'mydata.backupUnlockText' | t }}</p>
+              <p class="row">
+                <button type="button" [disabled]="backupBusy() || !nfc" (click)="backupWithTag()">{{ 'vault.tapTag' | t }}</button>
+                <button type="button" class="secondary" [disabled]="backupBusy()" (click)="backupByPhone()">{{ 'vault.usePhone' | t }}</button>
+              </p>
+              @if (backupQr(); as q) {
+                <div class="qr" role="status">
+                  <a [href]="q.url" class="qr-link" [title]="'vault.qrOpenLink' | t"><img [src]="q.dataUrl" width="220" height="220" [alt]="'vault.qrAlt' | t"></a>
+                  <p class="hint">{{ 'vault.iphoneQrHint' | t }}</p>
+                </div>
+              }
+            } @else if (mode === 'backup') {
+              <p class="hint">{{ 'mydata.backupHint' | t }}</p>
+              <p class="row"><button type="button" [disabled]="backupBusy()" (click)="createBackup()">{{ 'mydata.createBackup' | t }}</button></p>
+            } @else {
+              <p class="hint">{{ 'mydata.restoreHint' | t }}</p>
+              <label>{{ 'mydata.backupFiles' | t }}
+                <input type="file" multiple accept=".phpterbak" (change)="chooseBackupFiles($event)">
+              </label>
+              <p class="hint">{{ 'mydata.restoreWarning' | t }}</p>
+              <p class="row"><button type="button" [disabled]="backupBusy() || backupFiles().length === 0" (click)="decryptBackup()">{{ 'mydata.restoreDecrypt' | t }}</button></p>
+            }
+            @if (backupMessage()) { <p class="message" role="status">{{ backupMessage() }}</p> }
+            <p class="row"><button type="button" class="secondary" (click)="closeBackup()">{{ 'common.close' | t }}</button></p>
+          </div>
+        </div>
       }
 
       @if (editor(); as ed) {
@@ -354,6 +392,12 @@ export class MyDataPage implements OnInit, OnDestroy {
   readonly moving = signal<Entry | null>(null);
   readonly destinations = signal<{ id: string | null; label: string }[]>([]);
   readonly renaming = signal<Entry | null>(null);
+  readonly backupMode = signal<'backup' | 'restore' | null>(null);
+  readonly backupKey = signal<CryptoKey | null>(null);
+  readonly backupQr = signal<ProxyQr | null>(null);
+  readonly backupFiles = signal<File[]>([]);
+  readonly backupBusy = signal(false);
+  readonly backupMessage = signal('');
 
   readonly previewHtml = computed(() => renderMarkdown(this.editor()?.text ?? ''));
   readonly items = computed<Item[]>(() => {
@@ -484,7 +528,16 @@ export class MyDataPage implements OnInit, OnDestroy {
     this.pwEdit.set(null);
     this.keyForm.set(null);
     this.keyView.set(null);
+    this.clearBackup();
     if (this.timer) clearTimeout(this.timer);
+  }
+
+  private clearBackup(): void {
+    this.backupMode.set(null);
+    this.backupKey.set(null);
+    this.backupQr.set(null);
+    this.backupFiles.set([]);
+    this.backupMessage.set('');
   }
 
   private currentParent(): string | null {
@@ -1048,6 +1101,102 @@ export class MyDataPage implements OnInit, OnDestroy {
     return total;
   }
 
+  // ---- Backup and restore of My Data -------------------------------------
+
+  openBackupDialog(mode: 'backup' | 'restore'): void {
+    this.clearBackup();
+    this.backupMode.set(mode);
+  }
+
+  closeBackup(): void {
+    this.abort?.abort();
+    this.clearBackup();
+  }
+
+  /** The backup key comes from the account's own tag, through its own label. Nothing is sent to the server. */
+  async backupWithTag(): Promise<void> {
+    this.backupMessage.set('');
+    this.abort?.abort();
+    this.abort = new AbortController();
+    this.backupBusy.set(true);
+    try {
+      const url = await readTagUrl(this.abort.signal);
+      const proof = proofFromTagUrl(url, location.origin);
+      if (!proof) throw new Error(t('errors.tagNotForService'));
+      this.backupKey.set(await deriveMyDataBackupKey(proof.secret));
+    } catch (error) {
+      if (!(error instanceof NfcCancelled)) this.backupMessage.set(messageFor(error));
+    } finally {
+      this.backupBusy.set(false);
+    }
+  }
+
+  async backupByPhone(): Promise<void> {
+    this.backupMessage.set('');
+    this.abort?.abort();
+    this.abort = new AbortController();
+    this.backupBusy.set(true);
+    try {
+      const raw = await requestKeyByPhone(this.api, 'mydata', (q) => this.backupQr.set(q), this.abort.signal);
+      this.backupKey.set(await keyFromRaw(raw));
+      this.backupQr.set(null);
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) this.backupMessage.set(messageFor(error));
+    } finally {
+      this.backupQr.set(null);
+      this.backupBusy.set(false);
+    }
+  }
+
+  /** Reads the user's rows, seals them with the backup key and saves each part as its own file. */
+  async createBackup(): Promise<void> {
+    const key = this.backupKey();
+    if (!key) return;
+    this.backupBusy.set(true);
+    this.backupMessage.set('');
+    try {
+      const now = new Date();
+      const payload = await gatherBackup((query, variables) => this.api.request(query, variables), now);
+      const parts = await sealBackup(key, payload);
+      stamp(now);
+      parts.forEach((part, i) => saveBlob(part, `mydata-backup-${stamp(now)}-part${i + 1}.phpterbak`));
+      this.backupMessage.set(t('mydata.backupDone', { count: parts.length }));
+    } catch (error) {
+      this.backupMessage.set(backupFailure(error));
+    } finally {
+      this.backupBusy.set(false);
+    }
+  }
+
+  chooseBackupFiles(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    this.backupFiles.set(Array.from(input.files ?? []));
+  }
+
+  /** Opens the parts with the backup key, then saves the plain contents as one file the user keeps. */
+  async decryptBackup(): Promise<void> {
+    const key = this.backupKey();
+    const vault = this.key();
+    if (!key || !vault) return;
+    const files = this.backupFiles();
+    if (files.length === 0) {
+      this.backupMessage.set(t('mydata.backupChooseFiles'));
+      return;
+    }
+    this.backupBusy.set(true);
+    try {
+      const payload = await readBackupParts(key, files);
+      const plain = await readBackup(vault, payload);
+      const now = new Date();
+      saveText(`mydata-restore-${stamp(now)}.json`, JSON.stringify(plain, null, 2));
+      this.backupMessage.set(t('mydata.restoreDone'));
+    } catch (error) {
+      this.backupMessage.set(backupFailure(error));
+    } finally {
+      this.backupBusy.set(false);
+    }
+  }
+
   sizeText(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -1076,4 +1225,25 @@ function saveBytes(bytes: Uint8Array, name: string): void {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** A timestamp for file names, in UTC, e.g. 20261214-1200. */
+function stamp(d: Date): string {
+  return d.toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
+}
+
+function saveBlob(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function backupFailure(error: unknown): string {
+  if (error instanceof Error && (error.message.startsWith('mydata.') || error.message.startsWith('backup.'))) return t(error.message);
+  return messageFor(error);
 }
