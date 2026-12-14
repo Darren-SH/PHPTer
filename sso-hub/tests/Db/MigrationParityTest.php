@@ -53,6 +53,8 @@ final class MigrationParityTest extends TestCase
     private const SQLITE_PRELOADED = __DIR__ . '/../../migrations/sqlite/0002_preloaded_keys.sql';
     private const MYSQL_PRELOADED = __DIR__ . '/../../migrations/mysql/0002_preloaded_keys.sql';
     private const SQLITE_SSH = __DIR__ . '/../../migrations/sqlite/0003_ssh_keys.sql';
+    private const SQLITE_BACKUP = __DIR__ . '/../../migrations/sqlite/0004_backup_keys.sql';
+    private const MYSQL_BACKUP = __DIR__ . '/../../migrations/mysql/0004_backup_keys.sql';
     private const MYSQL_SSH = __DIR__ . '/../../migrations/mysql/0003_ssh_keys.sql';
 
     public function testBothFoldersHaveTheSameFileNames(): void
@@ -60,7 +62,7 @@ final class MigrationParityTest extends TestCase
         $sqlite = $this->fileNames('sqlite');
         $mysql = $this->fileNames('mysql');
 
-        $this->assertSame(['0001_baseline.sql', '0002_preloaded_keys.sql', '0003_ssh_keys.sql'], $sqlite);
+        $this->assertSame(['0001_baseline.sql', '0002_preloaded_keys.sql', '0003_ssh_keys.sql', '0004_backup_keys.sql'], $sqlite);
         $this->assertSame($sqlite, $mysql);
     }
 
@@ -78,6 +80,7 @@ final class MigrationParityTest extends TestCase
         $pdo->exec((string) file_get_contents(self::SQLITE_BASELINE));
         $pdo->exec((string) file_get_contents(self::SQLITE_PRELOADED));
         $pdo->exec((string) file_get_contents(self::SQLITE_SSH));
+        $pdo->exec((string) file_get_contents(self::SQLITE_BACKUP));
 
         $tables = $pdo->query(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
@@ -121,6 +124,7 @@ final class MigrationParityTest extends TestCase
             $admin->exec((string) file_get_contents(self::MYSQL_BASELINE));
             $admin->exec((string) file_get_contents(self::MYSQL_PRELOADED));
             $admin->exec((string) file_get_contents(self::MYSQL_SSH));
+            $admin->exec((string) file_get_contents(self::MYSQL_BACKUP));
 
             $tables = $admin->query(
                 "SELECT table_name FROM information_schema.tables WHERE table_schema = " . $admin->quote($schema)

@@ -22,6 +22,7 @@ final class LegacyAdoptionTest extends TestCase
     private const BASELINE = '0001_baseline.sql';
     private const PRELOADED = '0002_preloaded_keys.sql';
     private const SSH = '0003_ssh_keys.sql';
+    private const BACKUP = '0004_backup_keys.sql';
 
     private string $scratch;
     private ?PDO $pdo = null;
@@ -52,7 +53,7 @@ final class LegacyAdoptionTest extends TestCase
         $this->open();
         $migrator = new Migrator($this->pdo, self::REAL_MIGRATIONS);
 
-        $this->assertSame([self::BASELINE, self::PRELOADED, self::SSH], $migrator->migrate());
+        $this->assertSame([self::BASELINE, self::PRELOADED, self::SSH, self::BACKUP], $migrator->migrate());
         $this->assertSame([], $migrator->adoptedByLastRun());
         $this->assertTrue($this->tableExists('websites'));
         $this->assertTrue($this->tableExists('preloaded_keys'));
@@ -69,11 +70,12 @@ final class LegacyAdoptionTest extends TestCase
         $this->pdo->exec('DELETE FROM schema_migrations');
         $this->pdo->exec('DROP TABLE preloaded_keys');
         $this->pdo->exec('DROP TABLE ssh_keys');
+        $this->pdo->exec('ALTER TABLE users DROP COLUMN backup_key');
         $this->insertLegacyRows(Migrator::LEGACY_CHAIN);
         $tablesBefore = $this->tableNames();
 
         $migrator = new Migrator($this->pdo, self::REAL_MIGRATIONS);
-        $this->assertSame([self::PRELOADED, self::SSH], $migrator->migrate(), 'only the new tables are applied; the baseline is not run again');
+        $this->assertSame([self::PRELOADED, self::SSH, self::BACKUP], $migrator->migrate(), 'only the new migrations are applied; the baseline is not run again');
         $this->assertSame([self::BASELINE], $migrator->adoptedByLastRun());
         $expected = array_merge($tablesBefore, ['preloaded_keys', 'ssh_keys']);
         sort($expected);
@@ -85,7 +87,7 @@ final class LegacyAdoptionTest extends TestCase
         foreach (Migrator::LEGACY_CHAIN as $name) {
             $this->assertSame('applied', $byName[$name], $name . ' must show as applied');
         }
-        $this->assertCount(16, $states);
+        $this->assertCount(17, $states);
         $notes = array_column($states, 'note', 'name');
         $this->assertSame('adopted, not run', $notes[self::BASELINE]);
         $this->assertSame([], $migrator->migrate(), 'a second run adopts and applies nothing');
