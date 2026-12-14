@@ -77,7 +77,9 @@ final class ProxyTapFlow
         if ($row === null || $this->closed($row) || $row['blob'] !== null) {
             throw new AppError('FLOW_EXPIRED', Lang::t('proxyTap.expiredOnComputer'));
         }
-        if ((string) $row['user_id'] !== $userId) {
+        // A backup may be authorised by the tag of any dedicated backup key. Anything else must be the same person.
+        $owner = (string) $row['user_id'];
+        if ($userId !== $owner && !($row['purpose'] === 'backup' && $this->isBackupKey($userId))) {
             throw new AppError('FORBIDDEN', Lang::t('signIn.wrongTag'));
         }
         $stmt = $this->pdo->prepare('UPDATE proxy_taps SET `blob` = ? WHERE id = ? AND `blob` IS NULL AND used_at IS NULL');
@@ -85,6 +87,14 @@ final class ProxyTapFlow
         if ($stmt->rowCount() !== 1) {
             throw new AppError('FLOW_EXPIRED', Lang::t('proxyTap.expiredOnComputer'));
         }
+    }
+
+    private function isBackupKey(string $userId): bool
+    {
+        $stmt = $this->pdo->prepare('SELECT backup_key FROM users WHERE id = ? AND deleted_at IS NULL');
+        $stmt->execute([$userId]);
+
+        return (int) $stmt->fetchColumn() === 1;
     }
 
     /**

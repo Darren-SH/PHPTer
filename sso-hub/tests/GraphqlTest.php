@@ -7,6 +7,7 @@ namespace PHPTer\SsoHub\Tests;
 use GraphQL\GraphQL;
 use PHPTer\SsoHub\Admin\WebsiteAdmin;
 use PHPTer\SsoHub\Auth\RateLimiter;
+use PHPTer\SsoHub\Auth\TagVerifier;
 use PHPTer\SsoHub\Auth\SessionService;
 use PHPTer\SsoHub\Flow\LoginService;
 use PHPTer\SsoHub\Flow\QrFlow;
@@ -455,6 +456,44 @@ final class GraphqlTest extends DbTestCase
 
         $again = $this->execute('query($id: ID!) { proxyTapResult(id: $id) }', ['id' => $id], $pc);
         self::assertSame('FLOW_EXPIRED', $again['errors'][0]['extensions']['code'] ?? null);
+    }
+
+    public function testABackupCanBeAuthorisedByADedicatedBackupKeyButNotByAnotherPlainUser(): void
+    {
+        $backupSecret = str_repeat('y', 45);
+        $plainSecret = str_repeat('z', 45);
+        $this->pdo->prepare(
+            'INSERT INTO users (id, username, username_norm, website_id, tag_format_version, tag_model,
+                tag_pepper_kid, tag_secret_hash, created_at, deleted_at, backup_key)
+             VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, NULL, ?)'
+        )->execute(['bk1', 'backup-1', 'backup-1', 'site1', 'NTAG213', 'a7', TagVerifier::digest($this->pepper, $backupSecret), 1, 1]);
+        $this->pdo->prepare(
+            'INSERT INTO users (id, username, username_norm, website_id, tag_format_version, tag_model,
+                tag_pepper_kid, tag_secret_hash, created_at, deleted_at, backup_key)
+             VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, NULL, ?)'
+        )->execute(['pl1', 'plain-1', 'plain-1', 'site1', 'NTAG213', 'a7', TagVerifier::digest($this->pepper, $plainSecret), 1, 0]);
+
+        $pc = new RequestContext('203.0.113.5', $this->sessions->create('u1'));
+        $phone = new RequestContext('198.51.100.9', null);
+        $blob = str_repeat('B', 64);
+
+        $started = $this->execute('mutation($p: String!) { startProxyTap(purpose: $p) }', ['p' => 'backup'], $pc);
+        $plainTry = $this->execute(
+            'mutation($id: ID!, $input: TagProofInput!, $blob: String!) { completeProxyTap(id: $id, input: $input, blob: $blob) }',
+            ['id' => $started['data']['startProxyTap'], 'input' => $this->tagInput($plainSecret), 'blob' => $blob],
+            $phone,
+        );
+        self::assertArrayHasKey('errors', $plainTry, 'a plain user who is not the requester must not authorise a backup');
+
+        $backupTry = $this->execute(
+            'mutation($id: ID!, $input: TagProofInput!, $blob: String!) { completeProxyTap(id: $id, input: $input, blob: $blob) }',
+            ['id' => $started['data']['startProxyTap'], 'input' => $this->tagInput($backupSecret), 'blob' => $blob],
+            $phone,
+        );
+        self::assertArrayNotHasKey('errors', $backupTry, 'a dedicated backup key may authorise a backup');
+
+        $got = $this->execute('query($id: ID!) { proxyTapResult(id: $id) }', ['id' => $started['data']['startProxyTap']], $pc);
+        self::assertSame($blob, $got['data']['proxyTapResult']);
     }
 
     public function testAWaitingBrowserCompletesASiteSignInWithATapAndNoHubSession(): void
