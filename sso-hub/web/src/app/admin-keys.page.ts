@@ -8,6 +8,7 @@ import { ViewerService } from './viewer';
 import { HubApi } from './hub-api';
 import { CREATE_BACKUP_KEY, CURRENT_TAG_KEY } from './queries';
 import { randomSecret } from './register.page';
+import { AdminNav } from './admin-nav';
 import { TranslatePipe, t } from './i18n';
 
 /**
@@ -16,11 +17,13 @@ import { TranslatePipe, t } from './i18n';
  */
 @Component({
   selector: 'app-admin-keys',
-  imports: [RouterLink, TranslatePipe],
+  imports: [RouterLink, TranslatePipe, AdminNav],
   template: `
     <section class="card">
       <h1>{{ 'admin.keys' | t }}</h1>
-      <p><a routerLink="/admin">{{ 'keys.backToAdmin' | t }}</a></p>
+      @if (viewer.viewer()?.isAdmin) {
+        <app-admin-nav />
+      }
 
       @if (!viewer.viewer()?.isAdmin) {
         <p>{{ 'keys.adminsOnly' | t }}</p>
@@ -93,16 +96,17 @@ import { TranslatePipe, t } from './i18n';
     </section>
   `,
   styles: [`
-    .card { max-width: 40rem; margin: 1rem auto; padding: 1rem; }
-    h2 { font-size: 1.1rem; margin: 1.5rem 0 0.4rem; }
+    .card { max-width: 48rem; margin: 1.5rem auto; padding: 0 1rem; }
+    h1 { font-size: 1.6rem; margin: 0 0 0.25rem; }
+    h2 { font-size: 1.15rem; margin: 1.5rem 0 0.4rem; }
     .row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin: 0.5rem 0; }
     textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 0.4rem; }
     textarea.words { font-family: monospace; }
-    button { font: inherit; padding: 0.4rem 0.8rem; border-radius: 6px; border: 0; background: #1f4fbf; color: #fff; cursor: pointer; }
+    button { font: inherit; padding: 0.4rem 0.8rem; border-radius: 6px; border: 0; background: var(--accent); color: #fff; cursor: pointer; }
     button:disabled { opacity: 0.5; cursor: default; }
-    button.secondary { background: #eee; color: #222; }
+    button.secondary { background: var(--surface); color: var(--ink); }
     button.danger { background: #b3261e; color: #fff; }
-    .message { color: #333; }
+    .message { color: var(--ink); }
   `],
 })
 export class AdminKeysPage implements OnInit, OnDestroy {

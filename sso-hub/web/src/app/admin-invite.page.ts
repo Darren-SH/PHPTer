@@ -6,6 +6,7 @@ import { CREATE_HUB_INVITE, CURRENT_TAG_KEY, PRELOADED_KEYS, REVOKE_PRELOADED_KE
 import { NfcCancelled, NfcOccupied, nfcSupported, readTagUrl, writeTagUrl } from './nfc';
 import { randomSecret } from './register.page';
 import { ViewerService } from './viewer';
+import { AdminNav } from './admin-nav';
 import { TranslatePipe, t } from './i18n';
 
 class ReadBackError extends Error {}
@@ -13,12 +14,13 @@ class ReadBackError extends Error {}
 /** /admin/invite: makes a registration link for a new hub account. Save it to a blank tag, then tap that tag to finish. */
 @Component({
   selector: 'app-admin-invite',
-  imports: [RouterLink, TranslatePipe],
+  imports: [RouterLink, TranslatePipe, AdminNav],
   template: `
     <section class="page">
       <h1>{{ 'admin.createInvite' | t }}</h1>
-      <p><a routerLink="/admin">{{ 'menu.admin' | t }}</a></p>
-      @if (!viewer.viewer()?.isAdmin) {
+      @if (viewer.viewer()?.isAdmin) {
+        <app-admin-nav />
+      }      @if (!viewer.viewer()?.isAdmin) {
         <p role="alert">{{ 'keys.adminsOnly' | t }} <a routerLink="/login">{{ 'menu.signIn' | t }}</a></p>
       } @else {
         <form class="card" (submit)="create($event)">
@@ -72,16 +74,18 @@ class ReadBackError extends Error {}
     </section>
   `,
   styles: [`
-    .page { max-width: 40rem; margin: 1.5rem auto; padding: 0 1rem; }
-    .card { border: 1px solid #ddd; border-radius: 10px; padding: 1rem; display: grid; gap: 0.6rem; margin-bottom: 1rem; }
+    .page { max-width: 48rem; margin: 1.5rem auto; padding: 0 1rem; }
+    h1 { font-size: 1.6rem; margin: 0 0 0.25rem; }
+    h2 { font-size: 1.15rem; }
+    .card { border: 1px solid var(--line); border-radius: 10px; padding: 1rem; display: grid; gap: 0.6rem; margin-bottom: 1rem; }
     input { font: inherit; padding: 0.4rem; width: 100%; box-sizing: border-box; }
-    button { font: inherit; padding: 0.4rem 0.8rem; border-radius: 6px; border: 0; background: #1f4fbf; color: #fff; cursor: pointer; justify-self: start; }
+    button { font: inherit; padding: 0.4rem 0.8rem; border-radius: 6px; border: 0; background: var(--accent); color: #fff; cursor: pointer; justify-self: start; }
     button:disabled { opacity: 0.5; cursor: default; }
     .url { word-break: break-all; font-family: monospace; }
     table { width: 100%; border-collapse: collapse; }
-    th, td { text-align: left; padding: 0.3rem; border-bottom: 1px solid #eee; }
-    .secondary { background: #fff; color: #1f4fbf; border: 1px solid #1f4fbf; }
-    .hint { color: #555; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 0.3rem; border-bottom: 1px solid var(--line); }
+    .secondary { background: transparent; color: var(--link); border: 1px solid var(--link); }
+    .hint { color: var(--mute); font-size: 0.9rem; }
   `],
 })
 export class AdminInvitePage implements OnInit {

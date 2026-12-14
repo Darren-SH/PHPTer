@@ -1,7 +1,9 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { messageFor } from './errors';
+import { AdminNav } from './admin-nav';
 import { TranslatePipe, t } from './i18n';
 import { HubApi } from './hub-api';
+import { ViewerService } from './viewer';
 import { ADD_WEBSITE, ADMIN_DATA, DELETE_WEBSITE, SET_USER_ADMIN, SET_WEBSITE_CAN_CREATE, SET_WEBSITE_ENABLED, SET_WEBSITE_RETURN_URLS, SET_WEBSITE_HOME_URL, SET_WEBSITE_START_URL } from './queries';
 
 interface AdminWebsite { id: string; name: string; returnUrls: string[]; startUrl: string | null; homeUrl: string | null; canCreateUsers: boolean; disabled: boolean; }
@@ -10,11 +12,13 @@ interface AdminUser { id: string; username: string; websiteName: string | null; 
 /** /admin: websites and accounts. Only hub administrators get the data (the server checks). */
 @Component({
   selector: 'app-admin',
-  imports: [TranslatePipe],
+  imports: [TranslatePipe, AdminNav],
   template: `
     <section class="wide">
       <h1>{{ 'admin.title' | t }}</h1>
-      <p><a href="admin/invite">{{ 'admin.createInvite' | t }}</a> · <a href="admin/backup">{{ 'admin.backup' | t }}</a> · <a href="admin/restore">{{ 'admin.restore' | t }}</a> · <a href="admin/keys">{{ 'admin.keys' | t }}</a></p>
+      @if (viewer.viewer()?.isAdmin) {
+        <app-admin-nav />
+      }
       @if (loading()) {
         <p>{{ 'common.loading' | t }}</p>
       } @else if (denied()) {
@@ -101,28 +105,32 @@ interface AdminUser { id: string; username: string; websiteName: string | null; 
     </section>
   `,
   styles: [`
-    .wide { max-width: 56rem; margin: 2rem auto; padding: 1.5rem; }
+    .wide { max-width: 48rem; margin: 1.5rem auto; padding: 0 1rem; }
+    h1 { font-size: 1.6rem; margin: 0 0 0.25rem; }
+    h2 { font-size: 1.15rem; }
+    form.add input[type=checkbox] { width: auto; }
     table { width: 100%; border-collapse: collapse; margin-bottom: 1.5rem; }
     td textarea.urls { width: 100%; box-sizing: border-box; font: inherit; font-size: 0.85rem; padding: 0.3rem; }
     td .url { font-size: 0.85rem; word-break: break-all; }
     td input.start { width: 100%; box-sizing: border-box; font: inherit; font-size: 0.85rem; padding: 0.3rem; margin-top: 0.3rem; }
     .row-actions { display: flex; gap: 0.4rem; margin-top: 0.3rem; }
     button.danger { background: #b3261e; color: #fff; }
-    th, td { text-align: left; padding: 0.4rem; border-bottom: 1px solid #ddd; }
-    .id { font-family: monospace; font-size: 0.8rem; color: #555; }
-    form.add { display: grid; gap: 0.6rem; max-width: 36rem; margin-bottom: 1.5rem; }
+    th, td { text-align: left; padding: 0.4rem; border-bottom: 1px solid var(--line); }
+    .id { font-family: monospace; font-size: 0.8rem; color: var(--mute); }
+    form.add { display: grid; gap: 0.6rem; margin-bottom: 1.5rem; }
     form.add input, form.add textarea { font: inherit; width: 100%; box-sizing: border-box; padding: 0.4rem; }
     form.add .check { display: flex; gap: 0.5rem; align-items: center; }
-    .created { border: 1px solid #1f4fbf; border-radius: 8px; padding: 1rem; margin-bottom: 1.5rem; background: #f4f7ff; color: #1a1a1a; }
+    .created { border: 1px solid var(--accent); border-radius: 8px; padding: 1rem; margin-bottom: 1.5rem; background: var(--surface); color: var(--ink); }
     .created code { word-break: break-all; }
     .created pre.env { background: #fff; color: #111; border: 1px solid #c5d3f5; border-radius: 6px; padding: 0.7rem; overflow-x: auto; white-space: pre-wrap; word-break: break-all; font-size: 0.9rem; }
-    button { font: inherit; padding: 0.4rem 0.8rem; border-radius: 6px; border: 0; background: #1f4fbf; color: #fff; cursor: pointer; }
-    button.secondary { background: #eee; color: #222; }
-    .message { color: #333; }
+    button { font: inherit; padding: 0.4rem 0.8rem; border-radius: 6px; border: 0; background: var(--accent); color: #fff; cursor: pointer; }
+    button.secondary { background: var(--surface); color: var(--ink); }
+    .message { color: var(--ink); }
   `],
 })
 export class AdminPage implements OnInit {
   private readonly api = inject(HubApi);
+  readonly viewer = inject(ViewerService);
 
   readonly loading = signal(true);
   /** The website whose return URLs are open for editing, and the text in the box. */
