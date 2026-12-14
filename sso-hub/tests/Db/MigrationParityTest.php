@@ -59,13 +59,15 @@ final class MigrationParityTest extends TestCase
     private const MYSQL_SSH = __DIR__ . '/../../migrations/mysql/0003_ssh_keys.sql';
     private const SQLITE_MYDATA = __DIR__ . '/../../migrations/sqlite/0005_my_data.sql';
     private const MYSQL_MYDATA = __DIR__ . '/../../migrations/mysql/0005_my_data.sql';
+    private const SQLITE_PURPOSE = __DIR__ . '/../../migrations/sqlite/0006_mydata_purpose.sql';
+    private const MYSQL_PURPOSE = __DIR__ . '/../../migrations/mysql/0006_mydata_purpose.sql';
 
     public function testBothFoldersHaveTheSameFileNames(): void
     {
         $sqlite = $this->fileNames('sqlite');
         $mysql = $this->fileNames('mysql');
 
-        $this->assertSame(['0001_baseline.sql', '0002_preloaded_keys.sql', '0003_ssh_keys.sql', '0004_backup_keys.sql', '0005_my_data.sql'], $sqlite);
+        $this->assertSame(['0001_baseline.sql', '0002_preloaded_keys.sql', '0003_ssh_keys.sql', '0004_backup_keys.sql', '0005_my_data.sql', '0006_mydata_purpose.sql'], $sqlite);
         $this->assertSame($sqlite, $mysql);
     }
 
@@ -85,6 +87,7 @@ final class MigrationParityTest extends TestCase
         $pdo->exec((string) file_get_contents(self::SQLITE_SSH));
         $pdo->exec((string) file_get_contents(self::SQLITE_BACKUP));
         $pdo->exec((string) file_get_contents(self::SQLITE_MYDATA));
+        $pdo->exec((string) file_get_contents(self::SQLITE_PURPOSE));
 
         $tables = $pdo->query(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
@@ -130,6 +133,7 @@ final class MigrationParityTest extends TestCase
             $admin->exec((string) file_get_contents(self::MYSQL_SSH));
             $admin->exec((string) file_get_contents(self::MYSQL_BACKUP));
             $admin->exec((string) file_get_contents(self::MYSQL_MYDATA));
+            $admin->exec((string) file_get_contents(self::MYSQL_PURPOSE));
 
             $tables = $admin->query(
                 "SELECT table_name FROM information_schema.tables WHERE table_schema = " . $admin->quote($schema)
