@@ -146,4 +146,20 @@ final class PreloadFlowTest extends DbTestCase
         $this->expectException(AppError::class);
         $this->flow->createBackupKey($this->siteId, $key, 'NTAG216');
     }
+
+    public function testOnlyABackupKeyTagAnswersYesToTheBackupKeyCheck(): void
+    {
+        $backupKey = $this->fullKey();
+        $this->flow->createBackupKey($this->siteId, $backupKey, 'NTAG216');
+        $loginTag = ['formatVersion' => 1, 'keyId' => 'a7', 'secret' => str_repeat('q', 45)];
+        $this->pdo->prepare(
+            'INSERT INTO users (id, username, username_norm, website_id, tag_format_version, tag_model,
+                tag_pepper_kid, tag_secret_hash, created_at, deleted_at, backup_key)
+             VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, NULL, 0)'
+        )->execute(['login', 'login', 'login', $this->siteId, 'NTAG213', 'a7', \PHPTer\SsoHub\Auth\TagVerifier::digest($this->pepper, $loginTag['secret']), 1]);
+
+        self::assertTrue($this->flow->isBackupKeyTag($backupKey));
+        self::assertFalse($this->flow->isBackupKeyTag($loginTag), 'a login tag is not a backup key');
+        self::assertFalse($this->flow->isBackupKeyTag(['formatVersion' => 1, 'keyId' => 'zz', 'secret' => $backupKey['secret']]), 'an unknown key id answers no');
+    }
 }
