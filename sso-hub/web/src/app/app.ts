@@ -9,7 +9,7 @@ import { LOCALES, Locale, TranslatePipe, locale, setLocale } from './i18n';
   imports: [RouterOutlet, RouterLink, TranslatePipe],
   template: `
     <header class="top">
-      <a routerLink="/login" class="brand">{{ 'app.brand' | t }}</a>
+      <a routerLink="/login" class="brand"><img src="accident-factory-logo.png" height="48" [alt]="'app.logoAlt' | t"></a>
       <div class="menu">
         <button type="button" class="burger" [attr.aria-label]="'menu.open' | t" [attr.aria-expanded]="open()" (click)="open.set(!open())">☰</button>
         @if (open()) {
@@ -40,7 +40,8 @@ import { LOCALES, Locale, TranslatePipe, locale, setLocale } from './i18n';
   `,
   styles: [`
     .top { display: flex; justify-content: space-between; align-items: center; padding: 0.6rem 1rem; border-bottom: 1px solid #ddd; }
-    .brand { font-weight: 600; color: inherit; text-decoration: none; }
+    .brand { font-weight: 600; color: inherit; text-decoration: none; display: inline-flex; align-items: center; }
+    .brand img { height: 48px; width: auto; display: block; }
     .menu { position: relative; }
     .burger { font-size: 1.4rem; background: none; border: 0; cursor: pointer; padding: 0.2rem 0.6rem; }
     .dropdown { position: absolute; right: 0; top: 2.4rem; min-width: 12rem; background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 0.6rem; display: flex; flex-direction: column; gap: 0.5rem; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
