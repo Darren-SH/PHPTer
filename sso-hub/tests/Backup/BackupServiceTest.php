@@ -198,6 +198,104 @@ final class BackupServiceTest extends DbTestCase
         return $this->backups->restoreUpload(new Stream(fopen($path, 'rb')));
     }
 
+    /** Sends bytes to the validator, as the validate route does. */
+    private function validate(string $bytes): array
+    {
+        $path = $this->dir . '/' . bin2hex(random_bytes(4)) . '.upload';
+        file_put_contents($path, $bytes);
+
+        return $this->backups->validateUpload(new Stream(fopen($path, 'rb')));
+    }
+
+    public function testEveryFileIsListedWithItsSha512InTheManifest(): void
+    {
+        $id = $this->backups->create();
+        $manifest = json_decode($this->zipEntries($this->download($id))['manifest.json'], true);
+
+        self::assertSame(2, $manifest['format']);
+        self::assertSame(['database.sqlite', 'hub.env'], $manifest['files']);
+        self::assertSame(128, strlen($manifest['sha512']['database.sqlite']));
+        self::assertSame(hash('sha512', "TAG_PEPPERS={\"a7\":\"pepper-one\"}\n"), $manifest['sha512']['hub.env']);
+    }
+
+    public function testAGoodBackupValidatesAndTheUploadIsRemoved(): void
+    {
+        $id = $this->backups->create();
+        $result = $this->validate($this->download($id));
+
+        self::assertTrue($result['ok'], json_encode($result));
+        self::assertSame($id, $result['id']);
+        self::assertSame([], $result['failed']);
+        self::assertSame([], $result['missing']);
+        self::assertSame([], glob($this->dir . '/*.validate.zip') ?: []);
+        self::assertSame([], glob($this->dir . '/restores/.validate-*') ?: []);
+    }
+
+    public function testAChangedFileIsReportedAsFailed(): void
+    {
+        $id = $this->backups->create();
+        $bytes = $this->download($id);
+        $manifest = $this->zipEntries($bytes)['manifest.json'];
+        $tampered = $this->zipWith([
+            'manifest.json' => $manifest,
+            'database.sqlite' => $this->zipEntries($bytes)['database.sqlite'],
+            'hub.env' => "TAG_PEPPERS={\"a7\":\"changed\"}\n",
+        ]);
+
+        $result = $this->validate($tampered);
+        self::assertFalse($result['ok']);
+        self::assertSame(['hub.env'], $result['failed']);
+        self::assertSame([], $result['missing']);
+    }
+
+    public function testAMissingFileIsReported(): void
+    {
+        $id = $this->backups->create();
+        $bytes = $this->download($id);
+        $entries = $this->zipEntries($bytes);
+        $partial = $this->zipWith(['manifest.json' => $entries['manifest.json'], 'hub.env' => $entries['hub.env']]);
+
+        $result = $this->validate($partial);
+        self::assertFalse($result['ok']);
+        self::assertSame(['database.sqlite'], $result['missing']);
+    }
+
+    public function testAVersionOneBackupIsReportedAsUnverified(): void
+    {
+        $id = $this->backups->create();
+        $entries = $this->zipEntries($this->download($id));
+        $manifest = json_decode($entries['manifest.json'], true);
+        unset($manifest['sha512']);
+        $manifest['format'] = 1;
+        $old = $this->zipWith([
+            'manifest.json' => json_encode($manifest),
+            'database.sqlite' => $entries['database.sqlite'],
+            'hub.env' => $entries['hub.env'],
+        ]);
+
+        $result = $this->validate($old);
+        self::assertFalse($result['ok']);
+        self::assertSame(['database.sqlite', 'hub.env'], $result['unverified']);
+    }
+
+    /** @return array<string, string> entry name to bytes */
+    private function zipEntries(string $bytes): array
+    {
+        $path = $this->dir . '/' . bin2hex(random_bytes(4)) . '.read.zip';
+        file_put_contents($path, $bytes);
+        $zip = new ZipArchive();
+        $zip->open($path);
+        $out = [];
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $name = (string) $zip->getNameIndex($i);
+            $out[$name] = (string) $zip->getFromIndex($i);
+        }
+        $zip->close();
+        unlink($path);
+
+        return $out;
+    }
+
     /** @param array<string, string> $files */
     private function zipWith(array $files): string
     {

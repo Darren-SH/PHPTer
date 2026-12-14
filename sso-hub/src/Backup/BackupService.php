@@ -22,7 +22,9 @@ use ZipArchive;
  */
 final class BackupService
 {
-    public const FORMAT = 1;
+    /** Version 2 adds a SHA-512 per file in the manifest. Version 1 backups still restore, but cannot be verified. */
+    public const FORMAT = 2;
+    public const SUPPORTED_FORMATS = [1, 2];
     /** Largest backup accepted on upload. Read and written in pieces, so this is a disk limit, not a memory one. */
     public const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
     private const SQLITE_HEADER = "SQLite format 3\0";
@@ -152,7 +154,7 @@ final class BackupService
         try {
             $manifest = $zip->getFromName('manifest.json');
             $meta = is_string($manifest) ? json_decode($manifest, true) : null;
-            if (!is_array($meta) || ($meta['format'] ?? null) !== self::FORMAT || !Uuid7::isValid((string) ($meta['id'] ?? ''))) {
+            if (!is_array($meta) || !in_array($meta['format'] ?? null, self::SUPPORTED_FORMATS, true) || !Uuid7::isValid((string) ($meta['id'] ?? ''))) {
                 throw new AppError('BAD_USER_INPUT', Lang::t('backup.unknownFormat'));
             }
             $id = (string) $meta['id'];
@@ -248,19 +250,146 @@ final class BackupService
             unlink($snapshot);
             throw new RuntimeException(Lang::t('backup.createFailed'));
         }
+        $envBytes = (string) file_get_contents($this->envFile);
         $zip->addFile($snapshot, 'database.sqlite');
-        $zip->addFromString('hub.env', (string) file_get_contents($this->envFile));
+        $zip->addFromString('hub.env', $envBytes);
         $zip->addFromString('manifest.json', (string) json_encode([
             'format' => self::FORMAT,
             'id' => $id,
             'createdAt' => gmdate('c', intdiv($this->clock->nowMs(), 1000)),
             'files' => ['database.sqlite', 'hub.env'],
+            'sha512' => [
+                'database.sqlite' => hash_file('sha512', $snapshot),
+                'hub.env' => hash('sha512', $envBytes),
+            ],
         ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
         $zip->close();
         unlink($snapshot);
         chmod($zipPath, 0600);
 
         return $id;
+    }
+
+    /**
+     * Checks an uploaded backup (already decrypted in the browser): every file listed in the manifest must be present,
+     * match its SHA-512, and unpack and open cleanly. The upload is removed afterwards, whatever the result.
+     *
+     * @return array{id: string, ok: bool, failed: list<string>, missing: list<string>, unexpected: list<string>, unverified: list<string>}
+     */
+    public function validateUpload(StreamInterface $body): array
+    {
+        $this->ensureDir($this->dir);
+        $path = $this->dir . '/' . Uuid7::generate() . '.validate.zip';
+        $out = fopen($path, 'wb');
+        if ($out === false) {
+            throw new RuntimeException(Lang::t('backup.receiveFailed'));
+        }
+        chmod($path, 0600);
+        try {
+            $size = 0;
+            while (!$body->eof()) {
+                $piece = $body->read(65536);
+                $size += strlen($piece);
+                if ($size > self::MAX_UPLOAD_BYTES) {
+                    throw new AppError('BAD_USER_INPUT', Lang::t('backup.tooLarge'));
+                }
+                fwrite($out, $piece);
+            }
+            fclose($out);
+            $out = null;
+
+            return $this->validateFile($path);
+        } finally {
+            if (is_resource($out)) {
+                fclose($out);
+            }
+            if (is_file($path)) {
+                unlink($path);
+            }
+        }
+    }
+
+    /** @return array{id: string, ok: bool, failed: list<string>, missing: list<string>, unexpected: list<string>, unverified: list<string>} */
+    private function validateFile(string $path): array
+    {
+        $zip = new ZipArchive();
+        if ($zip->open($path) !== true) {
+            throw new AppError('BAD_USER_INPUT', Lang::t('backup.notBackupFile'));
+        }
+        $result = ['id' => '', 'ok' => false, 'failed' => [], 'missing' => [], 'unexpected' => [], 'unverified' => []];
+        try {
+            $manifest = $zip->getFromName('manifest.json');
+            $meta = is_string($manifest) ? json_decode($manifest, true) : null;
+            if (!is_array($meta) || !in_array($meta['format'] ?? null, self::SUPPORTED_FORMATS, true) || !Uuid7::isValid((string) ($meta['id'] ?? ''))) {
+                throw new AppError('BAD_USER_INPUT', Lang::t('backup.unknownFormat'));
+            }
+            $result['id'] = (string) $meta['id'];
+            $files = array_values(array_filter((array) ($meta['files'] ?? []), 'is_string'));
+            $hashes = is_array($meta['sha512'] ?? null) ? $meta['sha512'] : null;
+
+            foreach ($files as $name) {
+                if ($zip->locateName($name) === false) {
+                    $result['missing'][] = $name;
+                    continue;
+                }
+                if ($hashes === null || !isset($hashes[$name])) {
+                    $result['unverified'][] = $name;
+                    continue;
+                }
+                if (!hash_equals((string) $hashes[$name], $this->sha512OfEntry($zip, $name))) {
+                    $result['failed'][] = $name;
+                }
+            }
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $entry = (string) $zip->getNameIndex($i);
+                if ($entry !== 'manifest.json' && !in_array($entry, $files, true)) {
+                    $result['unexpected'][] = $entry;
+                }
+            }
+
+            // Unpack to a scratch folder and open the database, the same check a restore makes. Then remove it.
+            $scratch = $this->restoresDir . '/.validate-' . Uuid7::generate();
+            $this->ensureDir($this->restoresDir);
+            mkdir($scratch, 0700);
+            try {
+                if (in_array('database.sqlite', $files, true) && $zip->locateName('database.sqlite') !== false) {
+                    $this->extract($zip, 'database.sqlite', $scratch);
+                    $this->checkDatabase($scratch . '/database.sqlite');
+                }
+            } catch (Throwable) {
+                $result['failed'][] = 'database.sqlite (does not open)';
+            } finally {
+                $this->removeFolder($scratch);
+            }
+        } finally {
+            $zip->close();
+        }
+        $result['ok'] = $result['failed'] === [] && $result['missing'] === [] && $result['unexpected'] === [] && $result['unverified'] === [];
+
+        return $result;
+    }
+
+    /** SHA-512 of one entry, read in pieces so a large database is not held in memory. */
+    private function sha512OfEntry(ZipArchive $zip, string $name): string
+    {
+        $in = $zip->getStream($name);
+        if ($in === false) {
+            return '';
+        }
+        $ctx = hash_init('sha512');
+        try {
+            while (!feof($in)) {
+                $piece = fread($in, 65536);
+                if ($piece === false) {
+                    break;
+                }
+                hash_update($ctx, $piece);
+            }
+        } finally {
+            fclose($in);
+        }
+
+        return hash_final($ctx);
     }
 
     private function pathFor(string $id): string

@@ -12,6 +12,16 @@ import { ProxyQr, requestKeyByPhone } from './proxy-tap';
 import { TranslatePipe, locale, t } from './i18n';
 
 /** /admin/restore: decrypts a backup with the admin's key and unpacks it on the hub. Nothing live is replaced. */
+/** The hub's answer to a check. Every list names files; ok means none of the lists has an entry. */
+interface CheckReport {
+  id: string;
+  ok: boolean;
+  failed: string[];
+  missing: string[];
+  unexpected: string[];
+  unverified: string[];
+}
+
 @Component({
   selector: 'app-admin-restore',
   imports: [RouterLink, TranslatePipe],
@@ -30,8 +40,24 @@ import { TranslatePipe, locale, t } from './i18n';
           }
           <button type="button" [disabled]="busy() || !files().length || !nfc" (click)="restore()">{{ busy() ? ('backup.working' | t) : ('restore.tapAndRestore' | t) }}</button>
           <button type="button" class="secondary" [disabled]="busy() || !files().length" (click)="restoreByPhone()">{{ 'vault.usePhone' | t }}</button>
+          <button type="button" class="secondary" [disabled]="busy() || !files().length || !nfc" (click)="check()">{{ 'restore.tapAndCheck' | t }}</button>
+          <p class="hint">{{ 'restore.checkHint' | t }}</p>
           @if (!nfc) {
             <p class="hint">{{ 'backup.noNfc' | t }}</p>
+          }
+          @if (report(); as rep) {
+            <div role="status" class="report">
+              @if (rep.ok) {
+                <p><strong>{{ 'restore.checkOk' | t }}</strong></p>
+              } @else {
+                <p><strong>{{ 'restore.checkFailed' | t }}</strong></p>
+              }
+              @if (rep.failed.length) { <p>{{ 'restore.checkChanged' | t }} <code>{{ rep.failed.join(', ') }}</code></p> }
+              @if (rep.missing.length) { <p>{{ 'restore.checkMissing' | t }} <code>{{ rep.missing.join(', ') }}</code></p> }
+              @if (rep.unexpected.length) { <p>{{ 'restore.checkUnexpected' | t }} <code>{{ rep.unexpected.join(', ') }}</code></p> }
+              @if (rep.unverified.length) { <p>{{ 'restore.checkUnverified' | t }} <code>{{ rep.unverified.join(', ') }}</code></p> }
+              <p class="hint">{{ 'restore.checkRemoved' | t }}</p>
+            </div>
           }
           @if (qr(); as q) {
             <div class="qr" role="status">
@@ -78,6 +104,7 @@ export class AdminRestorePage implements OnInit {
   readonly message = signal('');
   readonly files = signal<File[]>([]);
   readonly result = signal<{ folder: string } | null>(null);
+  readonly report = signal<CheckReport | null>(null);
   readonly qr = signal<ProxyQr | null>(null);
   private abort: AbortController | null = null;
 
@@ -96,6 +123,21 @@ export class AdminRestorePage implements OnInit {
       const proof = proofFromTagUrl(url, location.origin);
       if (!proof) throw new Error(t('errors.tagNotForService'));
       await this.runRestore(await deriveBackupKey(proof.secret));
+    } catch (error) {
+      if (!(error instanceof NfcCancelled)) this.message.set(messageFor(error));
+    } finally {
+      this.finish();
+    }
+  }
+
+  /** Checks the chosen backup: decrypts it, then the hub checks each file's SHA-512 and that it opens. Nothing is restored. */
+  async check(): Promise<void> {
+    this.start();
+    try {
+      const url = await readTagUrl(this.abort!.signal);
+      const proof = proofFromTagUrl(url, location.origin);
+      if (!proof) throw new Error(t('errors.tagNotForService'));
+      await this.runCheck(await deriveBackupKey(proof.secret));
     } catch (error) {
       if (!(error instanceof NfcCancelled)) this.message.set(messageFor(error));
     } finally {
@@ -130,6 +172,21 @@ export class AdminRestorePage implements OnInit {
     this.result.set({ folder: body.folder });
   }
 
+  private async runCheck(key: CryptoKey): Promise<void> {
+    const files = this.files();
+    if (files.length === 0) throw new Error(t('restore.chooseFirst'));
+    const zip = await decryptBackupParts(key, files);
+    const res = await fetch(hubUrl('backups/validate'), {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'x-phpter-csrf': '1', 'x-phpter-locale': locale(), 'content-type': 'application/zip' },
+      body: zip as BodyInit,
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error ?? t('restore.hubCouldNotCheck'));
+    this.report.set(body as CheckReport);
+  }
+
   asList(event: Event): File[] {
     return Array.from((event.target as HTMLInputElement).files ?? []);
   }
@@ -137,6 +194,7 @@ export class AdminRestorePage implements OnInit {
   private start(): void {
     this.message.set('');
     this.result.set(null);
+    this.report.set(null);
     this.busy.set(true);
     this.abort?.abort();
     this.abort = new AbortController();

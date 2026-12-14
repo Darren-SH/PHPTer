@@ -228,6 +228,10 @@ final class App
         $app->post('/backups/restore', fn (Request $request) => $backupRoute($request, function (Request $request) use ($backups) {
             return self::json(new Psr7Response(), $backups->restoreUpload($request->getBody()), 200);
         }));
+        // Checks a decrypted backup: manifest hashes, unpack, open. The uploaded file is removed afterwards.
+        $app->post('/backups/validate', fn (Request $request) => $backupRoute($request, function (Request $request) use ($backups) {
+            return self::json(new Psr7Response(), $backups->validateUpload($request->getBody()), 200);
+        }));
 
         $app->get('/{path:.*}', function (Request $request) use ($config) {
             $path = $request->getUri()->getPath();
