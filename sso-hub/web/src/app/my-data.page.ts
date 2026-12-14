@@ -105,6 +105,9 @@ const dec = new TextDecoder();
                   }
                   <button type="button" role="menuitem" class="danger" (click)="menuAction('deleteSelected')">{{ 'mydata.delete' | t }}</button>
                 }
+                @if (selected(); as s) {
+                  <button type="button" role="menuitem" (click)="menuAction('details')">{{ 'mydata.details' | t }}</button>
+                }
                 <button type="button" role="menuitem" (click)="menuAction('backupBackup')">{{ 'mydata.backupButton' | t }}</button>
                 <button type="button" role="menuitem" (click)="menuAction('backupRestore')">{{ 'mydata.restoreButton' | t }}</button>
                 <button type="button" role="menuitem" (click)="menuAction('lock')">{{ 'mydata.lock' | t }}</button>
@@ -153,7 +156,7 @@ const dec = new TextDecoder();
                 <thead><tr><th scope="col">{{ 'mydata.name' | t }}</th><th scope="col" class="cols-hide">{{ 'mydata.size' | t }}</th><th scope="col" class="cols-hide">{{ 'mydata.updated' | t }}</th></tr></thead>
                 <tbody>
                   @for (it of items(); track it.kind + it.id) {
-                    <tr class="row" tabindex="0" [attr.aria-selected]="isSelected(it)" [class.selected]="isSelected(it)"
+                    <tr class="item-row" tabindex="0" [attr.aria-selected]="isSelected(it)" [class.selected]="isSelected(it)"
                         (click)="select(it)" (dblclick)="openItem(it)" (keydown.enter)="openItem(it)" [title]="it.note">
                       <td><span class="type" aria-hidden="true">{{ it.badge }}</span>{{ it.ok ? it.name : ('mydata.unreadable' | t) }}</td>
                       <td class="cols-hide mute">{{ it.kind === 'folder' || it.kind === 'password' || it.kind === 'ssh' ? '' : sizeText(it.size) }}</td>
@@ -166,11 +169,14 @@ const dec = new TextDecoder();
               </table>
             </section>
 
-            <aside class="details" [attr.aria-label]="'mydata.details' | t">
+            <aside class="details" [class.sheet]="detailsSheet()" [attr.aria-label]="'mydata.details' | t">
+              @if (detailsSheet()) {
+                <button type="button" class="sheet-close" (click)="detailsSheet.set(false)">{{ 'common.close' | t }}</button>
+              }
               @if (selected(); as s) {
                 <h2>{{ s.ok ? s.name : ('mydata.unreadable' | t) }}</h2>
                 @if (s.note) {
-                  <div class="note-box"><strong>{{ 'mydata.noteLabel' | t }}</strong><p>{{ s.note }}</p></div>
+                  <div class="note-box"><strong>{{ 'mydata.noteHeading' | t }}</strong><p>{{ s.note }}</p></div>
                 }
                 <dl>
                   <dt>{{ 'mydata.kind' | t }}</dt><dd>{{ s.badge }}</dd>
@@ -429,11 +435,12 @@ const dec = new TextDecoder();
     table { width: 100%; border-collapse: collapse; }
     th, td { text-align: left; padding: 0 12px; border-bottom: 1px solid var(--line); }
     th { color: var(--mute); font-weight: 600; font-size: 14px; height: 40px; }
-    tr.row { height: 48px; cursor: pointer; }
-    tr.row[aria-selected=true], tr.row.selected { background: var(--sel); }
-    tr.row:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+    tr.item-row { height: 48px; cursor: pointer; }
+    tr.item-row[aria-selected=true], tr.item-row.selected { background: var(--sel); }
+    tr.item-row:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
     .type { display: inline-block; min-width: 30px; text-align: center; font-size: 12px; font-weight: 700; border: 1px solid var(--line); border-radius: 4px; margin-right: 8px; }
     .details { border-left: 1px solid var(--line); padding: 12px 14px; overflow: auto; }
+    .details .sheet-close { display: none; margin-bottom: 8px; }
     .details h2 { font-size: 1.1rem; margin: 0 0 8px; overflow-wrap: anywhere; }
     .details dl { margin: 10px 0; }
     .details dt { color: var(--mute); font-size: 13px; margin-top: 8px; }
@@ -464,6 +471,9 @@ const dec = new TextDecoder();
       .titlebar, .statusbar { border-radius: 0; }
       .toolbar { flex-wrap: nowrap; }
       .hide-phone, .cols-hide { display: none; }
+      .details { display: none; }
+      .details.sheet { display: block; position: fixed; inset: 0; z-index: 20; background: var(--win); padding: 16px; border-left: 0; }
+      .details.sheet .sheet-close { display: inline-flex; }
       .phone-only { display: inline-flex; }
       .dialog { width: 100%; max-height: 100vh; height: 100vh; border-radius: 0; }
       .dialog.wide { width: 100%; }
@@ -500,6 +510,8 @@ export class MyDataPage implements OnInit, OnDestroy {
   readonly renaming = signal<Entry | null>(null);
   readonly newMenu = signal(false);
   readonly moreMenu = signal(false);
+  /** On a phone the details panel opens full screen from More, so the note can still be read. */
+  readonly detailsSheet = signal(false);
   readonly tree = signal<TreeNode[]>([]);
   readonly currentId = computed(() => {
     const f = this.folder();
@@ -766,6 +778,7 @@ export class MyDataPage implements OnInit, OnDestroy {
       case 'deleteSelected': this.deleteSelected(); break;
       case 'backupBackup': this.openBackupDialog('backup'); break;
       case 'backupRestore': this.openBackupDialog('restore'); break;
+      case 'details': this.detailsSheet.set(true); break;
       case 'lock': this.lock(); break;
       default: break;
     }
