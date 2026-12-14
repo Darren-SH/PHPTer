@@ -24,6 +24,7 @@ use PHPTer\SsoHub\Flow\RegistrationFlow;
 use PHPTer\SsoHub\Flow\SiteFlow;
 use PHPTer\SsoHub\Support\AppError;
 use PHPTer\SsoHub\Support\Clock;
+use PHPTer\SsoHub\Vault\MyDataStore;
 use PHPTer\SsoHub\Vault\SshKeyStore;
 use PHPTer\SsoHub\Vault\VaultStore;
 use PDO;
@@ -81,6 +82,26 @@ final class Schema
             'fields' => [
                 'total' => Type::nonNull(Type::int()),
                 'items' => Type::nonNull(Type::listOf(Type::nonNull($vaultEntry))),
+            ],
+        ]);
+
+        $myDataItem = new ObjectType([
+            'name' => 'MyDataItem',
+            'fields' => [
+                'id' => Type::nonNull(Type::id()),
+                'parentId' => Type::id(),
+                'kind' => Type::nonNull(Type::string()),
+                'metaIv' => Type::nonNull(Type::string()),
+                'metaCt' => Type::nonNull(Type::string()),
+                'createdAt' => Type::nonNull(Type::int()),
+                'updatedAt' => Type::nonNull(Type::int()),
+            ],
+        ]);
+        $myDataBody = new ObjectType([
+            'name' => 'MyDataBody',
+            'fields' => [
+                'iv' => Type::nonNull(Type::string()),
+                'ct' => Type::nonNull(Type::string()),
             ],
         ]);
 
@@ -366,6 +387,24 @@ final class Schema
                         );
                     },
                 ],
+                'myDataList' => [
+                    'type' => Type::nonNull(Type::listOf(Type::nonNull($myDataItem))),
+                    'args' => ['parentId' => Type::id()],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $userId = $this->requireSession($ctx);
+
+                        return $this->myDataCall(fn (MyDataStore $m) => $m->list($userId, isset($args['parentId']) ? (string) $args['parentId'] : null));
+                    },
+                ],
+                'myDataBody' => [
+                    'type' => Type::nonNull($myDataBody),
+                    'args' => ['id' => Type::nonNull(Type::id())],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $userId = $this->requireSession($ctx);
+
+                        return $this->myDataCall(fn (MyDataStore $m) => $m->body($userId, (string) $args['id']));
+                    },
+                ],
                 'sshKeys' => [
                     'type' => Type::nonNull($sshPage),
                     'args' => [
@@ -632,6 +671,51 @@ final class Schema
                         ));
                     },
                 ],
+                'saveMyDataItem' => [
+                    'type' => Type::nonNull($myDataItem),
+                    'args' => [
+                        'id' => Type::id(),
+                        'parentId' => Type::id(),
+                        'kind' => Type::nonNull(Type::string()),
+                        'metaIv' => Type::nonNull(Type::string()),
+                        'metaCt' => Type::nonNull(Type::string()),
+                        'bodyIv' => Type::string(),
+                        'bodyCt' => Type::string(),
+                    ],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $userId = $this->requireSession($ctx);
+
+                        return $this->myDataCall(fn (MyDataStore $m) => $m->save(
+                            $userId,
+                            isset($args['id']) ? (string) $args['id'] : null,
+                            isset($args['parentId']) ? (string) $args['parentId'] : null,
+                            (string) $args['kind'],
+                            (string) $args['metaIv'],
+                            (string) $args['metaCt'],
+                            isset($args['bodyIv']) ? (string) $args['bodyIv'] : null,
+                            isset($args['bodyCt']) ? (string) $args['bodyCt'] : null,
+                        ));
+                    },
+                ],
+                'moveMyDataItem' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'args' => ['id' => Type::nonNull(Type::id()), 'parentId' => Type::id()],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): bool {
+                        $userId = $this->requireSession($ctx);
+                        $this->myDataCall(fn (MyDataStore $m) => $m->move($userId, (string) $args['id'], isset($args['parentId']) ? (string) $args['parentId'] : null));
+
+                        return true;
+                    },
+                ],
+                'deleteMyDataItem' => [
+                    'type' => Type::nonNull(Type::int()),
+                    'args' => ['id' => Type::nonNull(Type::id())],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): int {
+                        $userId = $this->requireSession($ctx);
+
+                        return (int) $this->myDataCall(fn (MyDataStore $m) => $m->delete($userId, (string) $args['id']));
+                    },
+                ],
                 'deleteSshKey' => [
                     'type' => Type::nonNull(Type::boolean()),
                     'args' => ['id' => Type::nonNull(Type::id())],
@@ -890,6 +974,15 @@ final class Schema
     }
 
     /** @template T @param callable(VaultStore): T $action @return T */
+    private function myDataCall(callable $action): mixed
+    {
+        try {
+            return $action(new MyDataStore($this->pdo, $this->clock));
+        } catch (InvalidArgumentException $e) {
+            throw new AppError('BAD_USER_INPUT', $e->getMessage());
+        }
+    }
+
     private function sshCall(callable $action): mixed
     {
         try {

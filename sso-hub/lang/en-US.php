@@ -70,4 +70,10 @@ return [
     "vault.badData" => 'The encrypted data is not in the expected form.',
     "vault.entryMissing" => 'That entry does not exist.',
     "vault.setUpFirst" => 'Set up the vault with your tag first.',
+    'mydata.missing' => 'That item was not found.',
+    'mydata.kindRules' => 'The item must be a folder or a file.',
+    'mydata.folderHasNoBody' => 'A folder has no contents.',
+    'mydata.bodyRequired' => 'A new file needs its contents.',
+    'mydata.folderMove' => 'Folders cannot be moved in this version. Move the files inside them instead.',
+    'mydata.notAFolder' => 'That is not a folder.',
 ];
