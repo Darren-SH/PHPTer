@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, ElementRef, OnInit, ViewChild, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { messageFor } from './errors';
 import { HubApi } from './hub-api';
@@ -37,7 +37,7 @@ interface CheckReport {
       } @else {
         <div class="card">
           <p>{{ 'restore.chooseHint' | t }}</p>
-          <input type="file" accept=".phpterbak" multiple [attr.aria-label]="'restore.filesAria' | t" (change)="files.set(asList($event))">
+          <input #fileInput type="file" accept=".phpterbak" multiple [attr.aria-label]="'restore.filesAria' | t" (change)="files.set(asList($event))">
           @if (files().length > 0) {
             <p class="hint">{{ 'restore.chosen' | t: { count: files().length, noun: files().length === 1 ? ('restore.fileOne' | t) : ('restore.fileMany' | t) } }}</p>
           }
@@ -117,12 +117,15 @@ export class AdminRestorePage implements OnInit {
     await this.viewer.load();
   }
 
+  @ViewChild('fileInput') fileInput?: ElementRef<HTMLInputElement>;
+
   cancel(): void {
     this.abort?.abort();
   }
 
   async restore(): Promise<void> {
     this.start();
+    let stopped = false;
     try {
       const url = await readTagUrl(this.abort!.signal);
       const proof = proofFromTagUrl(url, location.origin);
@@ -131,15 +134,18 @@ export class AdminRestorePage implements OnInit {
       await this.runRestore(await deriveBackupKey(proof.secret));
     } catch (error) {
       if (error instanceof NotBackupKey) this.message.set(error.message);
-      else if (!(error instanceof NfcCancelled)) this.message.set(messageFor(error));
+      else if (error instanceof NfcCancelled) stopped = true;
+      else this.message.set(messageFor(error));
     } finally {
       this.finish();
+      if (!stopped) this.forgetFiles();
     }
   }
 
   /** Checks the chosen backup: decrypts it, then the hub checks each file's SHA-512 and that it opens. Nothing is restored. */
   async check(): Promise<void> {
     this.start();
+    let stopped = false;
     try {
       const url = await readTagUrl(this.abort!.signal);
       const proof = proofFromTagUrl(url, location.origin);
@@ -148,21 +154,26 @@ export class AdminRestorePage implements OnInit {
       await this.runCheck(await deriveBackupKey(proof.secret));
     } catch (error) {
       if (error instanceof NotBackupKey) this.message.set(error.message);
-      else if (!(error instanceof NfcCancelled)) this.message.set(messageFor(error));
+      else if (error instanceof NfcCancelled) stopped = true;
+      else this.message.set(messageFor(error));
     } finally {
       this.finish();
+      if (!stopped) this.forgetFiles();
     }
   }
 
   async restoreByPhone(): Promise<void> {
     this.start();
+    let stopped = false;
     try {
       const raw = await requestKeyByPhone(this.api, 'backup', (q) => this.qr.set(q), this.abort!.signal);
       await this.runRestore(await keyFromRaw(raw));
     } catch (error) {
       if (!(error instanceof DOMException && error.name === 'AbortError')) this.message.set(messageFor(error));
+      else stopped = true;
     } finally {
       this.finish();
+      if (!stopped) this.forgetFiles();
     }
   }
 
@@ -213,5 +224,11 @@ export class AdminRestorePage implements OnInit {
     this.qr.set(null);
     this.abort?.abort();
     this.busy.set(false);
+  }
+
+  /** Removes the encrypted files from the page and the file picker, after a restore or check has succeeded or failed. */
+  private forgetFiles(): void {
+    this.files.set([]);
+    if (this.fileInput) this.fileInput.nativeElement.value = '';
   }
 }
