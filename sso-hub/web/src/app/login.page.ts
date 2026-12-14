@@ -1,5 +1,5 @@
 import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import QRCode from 'qrcode';
 import { messageFor } from './errors';
 import { HubApi, HubError } from './hub-api';
@@ -22,6 +22,7 @@ import {
 } from './queries';
 import { NfcCancelled, nfcSupported, readTagUrl } from './nfc';
 import { LAST_SITE_KEY, ViewerService } from './viewer';
+import { autoOpenSite, MY_DATA_SITE_ID, withMyData } from './home-sites';
 import { proofFromTagUrl } from './tag-proof';
 import { TranslatePipe, t } from './i18n';
 
@@ -30,7 +31,7 @@ type Busy = 'loading' | 'idle' | 'scanning' | 'continuing';
 interface HubHome {
   username: string;
   isAdmin: boolean;
-  sites: { id: string; name: string; startUrl: string; homeUrl: string | null }[];
+  sites: { id: string; name: string; startUrl: string | null; homeUrl: string | null }[];
 }
 
 /** /login, optionally with ?r=<requestId> from a website (design §6.2). */
@@ -66,7 +67,7 @@ interface HubHome {
               @if (h.isAdmin) {
                 <a href="admin">{{ 'menu.admin' | t }}</a> ·
               }
-              <a href="vault">{{ 'menu.passwords' | t }}</a> · <a href="backup">{{ 'menu.tagBackup' | t }}</a>
+              <a href="my-data">{{ 'menu.myData' | t }}</a> · <a href="backup">{{ 'menu.tagBackup' | t }}</a>
             </p>
           }
         } @else if (nfc) {
@@ -117,6 +118,7 @@ interface HubHome {
 export class LoginPage implements OnInit, OnDestroy {
   private readonly api = inject(HubApi);
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
   private readonly session = inject(ViewerService);
   private abort: AbortController | null = null;
 
@@ -329,9 +331,12 @@ export class LoginPage implements OnInit, OnDestroy {
     this.busy.set('loading');
     try {
       const data = await this.api.request<{ hubHome: HubHome }>(HUB_HOME);
-      this.home.set(data.hubHome);
-      if (autoOpen && !data.hubHome.isAdmin && data.hubHome.sites.length === 1) {
-        await this.openSite(data.hubHome.sites[0].id);
+      // My Data is listed as a site, so a non-admin with only SSO has one entry and goes straight there.
+      const home = { ...data.hubHome, sites: withMyData(data.hubHome.sites, t('menu.myData')) };
+      this.home.set(home);
+      const only = autoOpenSite(home.isAdmin, home.sites);
+      if (autoOpen && only) {
+        await this.openSite(only.id);
 
         return;
       }
@@ -344,6 +349,11 @@ export class LoginPage implements OnInit, OnDestroy {
   /** Opens one website for two minutes, then goes to its sign-in. Needs a tap in the last two minutes. */
   async openSite(websiteId: string): Promise<void> {
     this.message.set('');
+    if (websiteId === MY_DATA_SITE_ID) {
+      // My Data is the hub's own page, signed in with the hub session. It needs no website sign-in or tap.
+      await this.router.navigateByUrl('/my-data');
+      return;
+    }
     this.busy.set('continuing');
     try {
       const data = await this.api.request<{ openSite: string }>(OPEN_SITE, { websiteId });
