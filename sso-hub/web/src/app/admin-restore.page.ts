@@ -9,6 +9,7 @@ import { ViewerService } from './viewer';
 import { decryptBackupParts, deriveBackupKey } from './backup-crypto';
 import { keyFromRaw } from './tag-keys';
 import { ProxyQr, requestKeyByPhone } from './proxy-tap';
+import { AdminNav } from './admin-nav';
 import { TranslatePipe, locale, t } from './i18n';
 
 /** /admin/restore: decrypts a backup with the admin's key and unpacks it on the hub. Nothing live is replaced. */
@@ -24,12 +25,13 @@ interface CheckReport {
 
 @Component({
   selector: 'app-admin-restore',
-  imports: [RouterLink, TranslatePipe],
+  imports: [RouterLink, TranslatePipe, AdminNav],
   template: `
     <section class="page">
       <h1>{{ 'restore.title' | t }}</h1>
-      <p><a routerLink="/admin">{{ 'menu.admin' | t }}</a> · <a routerLink="/admin/backup">{{ 'admin.backup' | t }}</a></p>
-      @if (!viewer.viewer()?.isAdmin) {
+      @if (viewer.viewer()?.isAdmin) {
+        <app-admin-nav />
+      }      @if (!viewer.viewer()?.isAdmin) {
         <p role="alert">{{ 'keys.adminsOnly' | t }} <a routerLink="/login">{{ 'menu.signIn' | t }}</a></p>
       } @else {
         <div class="card">
@@ -87,12 +89,14 @@ interface CheckReport {
     </section>
   `,
   styles: [`
-    .page { max-width: 40rem; margin: 1.5rem auto; padding: 0 1rem; }
-    .card { border: 1px solid #ddd; border-radius: 10px; padding: 1rem; display: grid; gap: 0.6rem; }
-    button { font: inherit; padding: 0.4rem 0.8rem; border-radius: 6px; border: 0; background: #1f4fbf; color: #fff; cursor: pointer; justify-self: start; }
-    button.secondary { background: #eee; color: #222; }
+    .page { max-width: 48rem; margin: 1.5rem auto; padding: 0 1rem; }
+    h1 { font-size: 1.6rem; margin: 0 0 0.25rem; }
+    h2 { font-size: 1.15rem; }
+    .card { border: 1px solid var(--line); border-radius: 10px; padding: 1rem; display: grid; gap: 0.6rem; }
+    button { font: inherit; padding: 0.4rem 0.8rem; border-radius: 6px; border: 0; background: var(--accent); color: #fff; cursor: pointer; justify-self: start; }
+    button.secondary { background: var(--surface); color: var(--ink); }
     button:disabled { opacity: 0.5; cursor: default; }
-    .hint { color: #444; font-size: 0.9rem; }
+    .hint { color: var(--mute); font-size: 0.9rem; }
     .qr { display: grid; gap: 0.5rem; justify-items: start; }
   `],
 })

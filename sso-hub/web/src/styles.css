@@ -1,3 +1,23 @@
+/* Shared colours: light by default, dark when the system asks for it. */
+:root {
+  --ink: #1d2330;
+  --mute: #4f5767;
+  --line: #d6d9e0;
+  --surface: #eef0f4;
+  --accent: #2f5fd0;
+  --link: #1f4fbf;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #e7eaf0;
+    --mute: #b4bccb;
+    --line: #3a4150;
+    --surface: #2d333e;
+    --accent: #2f5fd0;
+    --link: #9bb8ff;
+  }
+}
+a { color: var(--link); }
 :root {
   color-scheme: light dark;
   font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;

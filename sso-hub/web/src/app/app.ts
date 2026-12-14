@@ -54,7 +54,7 @@ import { LOCALES, Locale, TranslatePipe, locale, setLocale } from './i18n';
       .brand .logo-dark { display: block; }
     }
     .menu { position: relative; }
-    .burger { font-size: 1.4rem; background: none; border: 0; cursor: pointer; padding: 0.2rem 0.6rem; }
+    .burger { font-size: 1.4rem; background: none; border: 0; cursor: pointer; min-width: 44px; min-height: 44px; padding: 0 0.6rem; color: var(--ink); display: inline-flex; align-items: center; justify-content: center; }
     .dropdown { position: absolute; right: 0; top: 2.4rem; min-width: 12rem; background: var(--menu-bg); border: 1px solid var(--menu-line); border-radius: 8px; padding: 0.6rem; display: flex; flex-direction: column; gap: 0.5rem; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
     .dropdown a, .dropdown button.link { color: var(--menu-link); text-align: left; background: none; border: 0; padding: 0.3rem 0; font: inherit; cursor: pointer; text-decoration: none; }
     .who { margin: 0; font-size: 0.9rem; color: var(--menu-mute); }
