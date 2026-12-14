@@ -7,6 +7,7 @@ import { DELETE_VAULT_ENTRY, SAVE_VAULT_ENTRY, SET_VAULT_CHECK, VAULT_CHECK, VAU
 import { proofFromTagUrl } from './tag-proof';
 import { ViewerService } from './viewer';
 import { TranslatePipe, t } from './i18n';
+import { generatePassword, PASSWORD_MAX, PASSWORD_MIN } from './password-gen';
 import { ProxyQr, requestKeyByPhone } from './proxy-tap';
 import { keyFromRaw } from './tag-keys';
 import {
@@ -74,6 +75,10 @@ const PAGE_SIZE = 10;
             <label>{{ 'vault.fieldTitle' | t }} <input name="title" required maxlength="200" [value]="ed.secret.title" (input)="setField('title', val($event))"></label>
             <label>{{ 'vault.fieldUsername' | t }} <input name="username" maxlength="300" [value]="ed.secret.username" (input)="setField('username', val($event))"></label>
             <label>{{ 'vault.fieldPassword' | t }} <input name="password" type="text" autocomplete="off" maxlength="2000" [value]="ed.secret.password" (input)="setField('password', val($event))"></label>
+            <div class="toolbar">
+              <label>{{ 'vault.generateLength' | t }} <input name="genLength" type="number" min="12" max="128" [value]="genLength()" (input)="setLength(val($event))" style="width: 6rem"></label>
+              <button type="button" class="secondary" (click)="fillGenerated()">{{ 'vault.generate' | t }}</button>
+            </div>
             <label>{{ 'vault.fieldNotes' | t }} <textarea name="notes" rows="2" maxlength="4000" [value]="ed.secret.notes" (input)="setField('notes', val($event))"></textarea></label>
             <div class="toolbar">
               <button type="submit" [disabled]="busy()">{{ 'common.save' | t }}</button>
@@ -101,6 +106,9 @@ const PAGE_SIZE = 10;
                       @if (row.secret) {
                         <span class="pw">{{ row.showPassword ? row.secret.password : '••••••••' }}</span>
                         <button type="button" class="secondary small" (click)="togglePassword(row.id)">{{ row.showPassword ? ('vault.hide' | t) : ('vault.show' | t) }}</button>
+                        @if (row.showPassword) {
+                          <button type="button" class="secondary small icon" [attr.aria-label]="'vault.copyPassword' | t" [title]="'vault.copyPassword' | t" (click)="copyPassword(row)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+                        }
                       }
                     </td>
                     <td class="actions" data-label="">
@@ -133,6 +141,7 @@ const PAGE_SIZE = 10;
     button:disabled { opacity: 0.5; cursor: default; }
     button.secondary { background: #eee; color: #222; }
     button.small { padding: 0.2rem 0.5rem; font-size: 0.85rem; }
+    button.icon { display: inline-flex; align-items: center; padding: 0.2rem 0.4rem; }
     .hint, .message { color: #444; font-size: 0.9rem; }
     .qr { display: grid; gap: 0.5rem; justify-items: start; }
     .table-wrap { overflow-x: auto; }
@@ -192,6 +201,32 @@ export class VaultPage implements OnInit, OnDestroy {
   setField(field: keyof Secret, value: string): void {
     const ed = this.editing();
     if (ed) this.editing.set({ ...ed, secret: { ...ed.secret, [field]: value } });
+  }
+
+  /** Fills the password field of the open form with a new random password of the chosen length. */
+  fillGenerated(): void {
+    const length = this.genLength();
+    if (!Number.isInteger(length) || length < PASSWORD_MIN || length > PASSWORD_MAX) {
+      this.message.set(t('vault.generateRange', { min: PASSWORD_MIN, max: PASSWORD_MAX }));
+      return;
+    }
+    this.setField('password', generatePassword(length));
+  }
+
+  async copyPassword(row: Row): Promise<void> {
+    if (!row.secret) return;
+    try {
+      await navigator.clipboard.writeText(row.secret.password);
+      this.message.set(t('vault.copied'));
+    } catch {
+      this.message.set(t('vault.copyFailed'));
+    }
+  }
+
+  readonly genLength = signal(20);
+
+  setLength(value: string): void {
+    this.genLength.set(Number(value));
   }
 
   /** Taps the tag, derives the vault key, and sets it up on first use or checks it on later ones. */
