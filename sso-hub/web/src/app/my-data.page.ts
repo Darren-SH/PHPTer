@@ -37,6 +37,7 @@ interface Editor { isNew: boolean; id: string | null; parentId: string | null; t
 interface PwEdit { id: string; secret: Secret; original: string; genLength: number; reveal: boolean }
 interface KeyForm { mode: 'generate' | 'import'; name: string; notes: string; type: KeyType; pem: string }
 interface KeyView { row: KeyRow; notes: string; original: string }
+interface TreeNode { id: string; parentId: string | null; name: string; depth: number }
 
 const MAX_UPLOAD = 5 * 1024 * 1024;
 const IDLE_MS = 10 * 60 * 1000;
@@ -58,82 +59,141 @@ const dec = new TextDecoder();
         @if (check() === undefined) {
           <p>{{ 'common.loading' | t }}</p>
         } @else {
-          <div class="card">
-            @if (check() === null) {
-              <h2>{{ 'vault.setupTitle' | t }}</h2>
-              <p>{{ 'vault.setupText' | t }}</p>
-            } @else {
-              <h2>{{ 'mydata.lockedTitle' | t }}</h2>
-              <p>{{ 'mydata.lockedText' | t }}</p>
-            }
-            <p class="row">
-              <button type="button" [disabled]="busy() || !nfc" (click)="unlockWithTag()">{{ busy() ? ('vault.waitingForTag' | t) : ('vault.tapTag' | t) }}</button>
-              <button type="button" class="secondary" [disabled]="busy()" (click)="unlockByPhone()">{{ 'vault.usePhone' | t }}</button>
-            </p>
+          <section class="lock-card" role="region" [attr.aria-labelledby]="'mydata-lock-title'">
+            <h1 id="mydata-lock-title">{{ (check() === null ? 'vault.setupTitle' : 'mydata.lockedTitle') | t }}</h1>
+            <p class="mute">{{ (check() === null ? 'vault.setupText' : 'mydata.lockedText') | t }}</p>
+            <button type="button" class="primary wide" [disabled]="busy() || !nfc" (click)="unlockWithTag()">{{ busy() ? ('vault.waitingForTag' | t) : ('vault.tapTag' | t) }}</button>
+            <button type="button" class="wide" [disabled]="busy()" (click)="unlockByPhone()">{{ 'vault.usePhone' | t }}</button>
             @if (qr(); as q) {
               <div class="qr" role="status">
                 <a [href]="q.url" class="qr-link" [title]="'vault.qrOpenLink' | t"><img [src]="q.dataUrl" width="220" height="220" [alt]="'vault.qrAlt' | t"></a>
-                <p class="hint">{{ 'vault.iphoneQrHint' | t }}</p>
+                <p class="mute">{{ 'vault.iphoneQrHint' | t }}</p>
                 <p>{{ 'vault.qrScanHint' | t }}</p>
               </div>
             }
-          </div>
+            @if (message()) { <p class="message" role="alert">{{ message() }}</p> }
+          </section>
         }
       } @else {
-        <div class="toolbar" role="toolbar" [attr.aria-label]="'mydata.title' | t">
-          <button type="button" (click)="newFolder()">{{ 'mydata.newFolder' | t }}</button>
-          <button type="button" (click)="newText('txt')">{{ 'mydata.newText' | t }}</button>
-          <button type="button" (click)="newText('md')">{{ 'mydata.newMarkdown' | t }}</button>
-          <button type="button" (click)="newPassword()">{{ 'mydata.newPassword' | t }}</button>
-          <button type="button" (click)="newKey('generate')">{{ 'mydata.generateKey' | t }}</button>
-          <button type="button" (click)="newKey('import')">{{ 'mydata.importKey' | t }}</button>
-          <label class="button secondary">{{ 'mydata.upload' | t }}<input type="file" hidden (change)="upload($event)"></label>
-          <button type="button" class="secondary" (click)="openBackupDialog('backup')">{{ 'mydata.backupButton' | t }}</button>
-          <button type="button" class="secondary" (click)="openBackupDialog('restore')">{{ 'mydata.restoreButton' | t }}</button>
-          <span class="spacer"></span>
-          <button type="button" class="secondary" (click)="lock()">{{ 'mydata.lock' | t }}</button>
-        </div>
-
-        <nav class="crumbs" [attr.aria-label]="'mydata.location' | t">
-          <button type="button" class="link" (click)="goTo(-1)">{{ 'mydata.home' | t }}</button>
-          @for (c of folder(); track c.id; let i = $index) {
-            <span aria-hidden="true">›</span>
-            <button type="button" class="link" (click)="goTo(i)">{{ c.name }}</button>
-          }
-        </nav>
-
-        @if (message()) { <p class="message" role="status">{{ message() }}</p> }
-
-        <table class="items">
-          <thead><tr><th>{{ 'mydata.name' | t }}</th><th>{{ 'mydata.size' | t }}</th><th>{{ 'mydata.updated' | t }}</th></tr></thead>
-          <tbody>
-            @for (it of items(); track it.kind + it.id) {
-              <tr [class.selected]="selected()?.id === it.id && selected()?.kind === it.kind" tabindex="0"
-                  (click)="select(it)" (dblclick)="openItem(it)" (keydown.enter)="openItem(it)" [title]="it.note">
-                <td><span class="badge">{{ it.badge }}</span> {{ it.ok ? it.name : ('mydata.unreadable' | t) }}</td>
-                <td>{{ it.kind === 'folder' || it.kind === 'password' || it.kind === 'ssh' ? '' : sizeText(it.size) }}</td>
-                <td>{{ it.updatedAt ? date(it.updatedAt) : '' }}</td>
-              </tr>
-            } @empty {
-              <tr><td colspan="3">{{ loading() ? ('common.loading' | t) : ('mydata.empty' | t) }}</td></tr>
+        <div class="win">
+          <div class="titlebar"><span class="title">{{ 'mydata.title' | t }}</span></div>
+          <div class="toolbar" role="toolbar" [attr.aria-label]="'mydata.title' | t">
+            <div class="menu-wrap">
+              <button type="button" class="primary" [attr.aria-expanded]="newMenu()" (click)="toggleMenu('new')">{{ 'mydata.new' | t }}</button>
+              @if (newMenu()) {
+                <div class="menu" role="menu">
+                  <button type="button" role="menuitem" (click)="menuAction('newFolder')">{{ 'mydata.newFolder' | t }}</button>
+                  <button type="button" role="menuitem" (click)="menuAction('newTxt')">{{ 'mydata.newText' | t }}</button>
+                  <button type="button" role="menuitem" (click)="menuAction('newMd')">{{ 'mydata.newMarkdown' | t }}</button>
+                  <button type="button" role="menuitem" (click)="menuAction('newPassword')">{{ 'mydata.newPassword' | t }}</button>
+                  <button type="button" role="menuitem" (click)="menuAction('generateKey')">{{ 'mydata.generateKey' | t }}</button>
+                  <button type="button" role="menuitem" (click)="menuAction('importKey')">{{ 'mydata.importKey' | t }}</button>
+                  <label class="menu-item">{{ 'mydata.upload' | t }}<input type="file" hidden (change)="upload($event); newMenu.set(false)"></label>
+                </div>
+              }
+            </div>
+            <button type="button" class="phone-only" [attr.aria-expanded]="moreMenu()" (click)="toggleMenu('more')">{{ 'mydata.more' | t }}</button>
+            @if (moreMenu()) {
+              <div class="menu more" role="menu">
+                @if (selected(); as s) {
+                  @if (s.ok) { <button type="button" role="menuitem" (click)="menuAction('openSelected')">{{ 'mydata.open' | t }}</button> }
+                  @if (s.kind === 'file' && s.ok && s.badge === 'FILE') { <button type="button" role="menuitem" (click)="menuAction('downloadSelected')">{{ 'mydata.download' | t }}</button> }
+                  @if ((s.kind === 'folder' || s.kind === 'file') && s.ok) { <button type="button" role="menuitem" (click)="menuAction('renameSelected')">{{ 'mydata.rename' | t }}</button> }
+                  @if (s.kind === 'file' && s.ok) {
+                    <button type="button" role="menuitem" (click)="menuAction('moveSelected')">{{ 'mydata.move' | t }}</button>
+                    <button type="button" role="menuitem" (click)="menuAction('copySelected')">{{ 'mydata.copy' | t }}</button>
+                  }
+                  <button type="button" role="menuitem" class="danger" (click)="menuAction('deleteSelected')">{{ 'mydata.delete' | t }}</button>
+                }
+                <button type="button" role="menuitem" (click)="menuAction('backupBackup')">{{ 'mydata.backupButton' | t }}</button>
+                <button type="button" role="menuitem" (click)="menuAction('backupRestore')">{{ 'mydata.restoreButton' | t }}</button>
+                <button type="button" role="menuitem" (click)="menuAction('lock')">{{ 'mydata.lock' | t }}</button>
+              </div>
             }
-          </tbody>
-        </table>
-
-        @if (selected(); as s) {
-          <div class="row actions">
-            @if (s.ok) { <button type="button" (click)="openItem(s)">{{ 'mydata.open' | t }}</button> }
-            @if (s.kind === 'file' && s.ok && s.badge === 'FILE') { <button type="button" (click)="download(s)">{{ 'mydata.download' | t }}</button> }
-            @if (s.kind === 'folder' || s.kind === 'file') {
-              @if (s.ok) { <button type="button" class="secondary" (click)="rename(s)">{{ 'mydata.rename' | t }}</button> }
+            @if (selected(); as s) {
+              @if (s.ok) { <button type="button" class="hide-phone" (click)="openSelected()">{{ 'mydata.open' | t }}</button> }
+              @if (s.kind === 'file' && s.ok && s.badge === 'FILE') { <button type="button" class="hide-phone" (click)="downloadSelected()">{{ 'mydata.download' | t }}</button> }
+              @if ((s.kind === 'folder' || s.kind === 'file') && s.ok) { <button type="button" class="hide-phone" (click)="renameSelected()">{{ 'mydata.rename' | t }}</button> }
+              @if (s.kind === 'file' && s.ok) {
+                <button type="button" class="hide-phone" (click)="moveSelected()">{{ 'mydata.move' | t }}</button>
+                <button type="button" class="hide-phone" (click)="copySelected()">{{ 'mydata.copy' | t }}</button>
+              }
+              <button type="button" class="danger hide-phone" (click)="deleteSelected()">{{ 'mydata.delete' | t }}</button>
             }
-            @if (s.kind === 'file' && s.ok) {
-              <button type="button" class="secondary" (click)="pickMove(s)">{{ 'mydata.move' | t }}</button>
-              <button type="button" class="secondary" (click)="copy(s)">{{ 'mydata.copy' | t }}</button>
-            }
-            <button type="button" class="danger" (click)="remove(s)">{{ 'mydata.delete' | t }}</button>
+            <span class="spacer"></span>
+            <button type="button" class="hide-phone" (click)="openBackupDialog('backup')">{{ 'mydata.backupButton' | t }}</button>
+            <button type="button" class="hide-phone" (click)="openBackupDialog('restore')">{{ 'mydata.restoreButton' | t }}</button>
+            <button type="button" (click)="lock()">{{ 'mydata.lock' | t }}</button>
           </div>
-        }
+
+          <nav class="crumbs" [attr.aria-label]="'mydata.location' | t">
+            <button type="button" class="link" (click)="goTo(-1)">{{ 'mydata.home' | t }}</button>
+            @for (c of folder(); track c.id; let i = $index) {
+              <span class="mute" aria-hidden="true">›</span>
+              <button type="button" class="link" [attr.aria-current]="i === folder().length - 1 ? 'page' : null" (click)="goTo(i)">{{ c.name }}</button>
+            }
+          </nav>
+
+          @if (message()) { <p class="message" role="status">{{ message() }}</p> }
+
+          <div class="body">
+            <nav class="tree" [attr.aria-label]="'mydata.folders' | t">
+              <ul>
+                <li><button type="button" [attr.aria-current]="folder().length === 0 ? 'true' : null" (click)="goTo(-1)">{{ 'mydata.home' | t }}</button></li>
+                @for (node of tree(); track node.id) {
+                  <li [style.padding-left.px]="node.depth * 14">
+                    <button type="button" [attr.aria-current]="currentId() === node.id ? 'true' : null" (click)="openFolderNode(node.id)">{{ node.name }}</button>
+                  </li>
+                }
+              </ul>
+            </nav>
+
+            <section class="files" [attr.aria-label]="'mydata.files' | t">
+              <table>
+                <thead><tr><th scope="col">{{ 'mydata.name' | t }}</th><th scope="col" class="cols-hide">{{ 'mydata.size' | t }}</th><th scope="col" class="cols-hide">{{ 'mydata.updated' | t }}</th></tr></thead>
+                <tbody>
+                  @for (it of items(); track it.kind + it.id) {
+                    <tr class="row" tabindex="0" [attr.aria-selected]="isSelected(it)" [class.selected]="isSelected(it)"
+                        (click)="select(it)" (dblclick)="openItem(it)" (keydown.enter)="openItem(it)" [title]="it.note">
+                      <td><span class="type" aria-hidden="true">{{ it.badge }}</span>{{ it.ok ? it.name : ('mydata.unreadable' | t) }}</td>
+                      <td class="cols-hide mute">{{ it.kind === 'folder' || it.kind === 'password' || it.kind === 'ssh' ? '' : sizeText(it.size) }}</td>
+                      <td class="cols-hide mute">{{ it.updatedAt ? date(it.updatedAt) : '' }}</td>
+                    </tr>
+                  } @empty {
+                    <tr><td colspan="3" class="mute">{{ loading() ? ('common.loading' | t) : ('mydata.empty' | t) }}</td></tr>
+                  }
+                </tbody>
+              </table>
+            </section>
+
+            <aside class="details" [attr.aria-label]="'mydata.details' | t">
+              @if (selected(); as s) {
+                <h2>{{ s.ok ? s.name : ('mydata.unreadable' | t) }}</h2>
+                @if (s.note) {
+                  <div class="note-box"><strong>{{ 'mydata.noteLabel' | t }}</strong><p>{{ s.note }}</p></div>
+                }
+                <dl>
+                  <dt>{{ 'mydata.kind' | t }}</dt><dd>{{ s.badge }}</dd>
+                  @if (s.kind === 'file' || s.kind === 'folder') {
+                    <dt>{{ 'mydata.size' | t }}</dt><dd>{{ s.kind === 'file' ? sizeText(s.size) : '' }}</dd>
+                    <dt>{{ 'mydata.updated' | t }}</dt><dd>{{ s.updatedAt ? date(s.updatedAt) : '' }}</dd>
+                  }
+                </dl>
+                <div class="details-actions">
+                  @if (s.ok) { <button type="button" class="primary" (click)="openSelected()">{{ 'mydata.open' | t }}</button> }
+                  @if ((s.kind === 'folder' || s.kind === 'file') && s.ok) { <button type="button" (click)="renameSelected()">{{ 'mydata.rename' | t }}</button> }
+                </div>
+              } @else {
+                <p class="mute">{{ 'mydata.noSelection' | t }}</p>
+              }
+            </aside>
+          </div>
+
+          <div class="statusbar">
+            <span>{{ statusText() }}</span>
+            <span class="mute">{{ 'mydata.encryptedShort' | t }}</span>
+          </div>
+        </div>
         <p class="hint">{{ 'mydata.encryptedNote' | t }}</p>
       }
 
@@ -327,42 +387,88 @@ const dec = new TextDecoder();
     </section>
   `,
   styles: [`
-    .mydata { max-width: 60rem; margin: 1.5rem auto; padding: 0 1rem; }
-    .card { border: 1px solid #d0d5dd; border-radius: 10px; padding: 1rem; margin-bottom: 1rem; display: grid; gap: .6rem; }
-    .toolbar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .75rem 0; }
+    :host { color-scheme: light dark; --bg:#f3f4f6; --win:#fff; --bar:#e9ebef; --line:#d6d9e0; --ink:#1d2330; --mute:#4f5767; --accent:#2f5fd0; --on-accent:#fff; --sel:#dbe6ff; --danger:#a3261a; }
+    @media (prefers-color-scheme: dark) { :host { --bg:#16181d; --win:#1f232b; --bar:#2a2f3a; --line:#3a4150; --ink:#e7eaf0; --mute:#b4bccb; --accent:#2f5fd0; --on-accent:#fff; --sel:#2d3d63; --danger:#ff9b8e; } }
+    .mydata { font: 16px/1.45 system-ui, sans-serif; color: var(--ink); max-width: 72rem; margin: 1rem auto; padding: 0 .75rem; }
+    .mute { color: var(--mute); }
+    .message { color: var(--danger); }
+    .hint { color: var(--mute); font-size: .9rem; }
     .spacer { flex: 1; }
-    .crumbs { display: flex; flex-wrap: wrap; gap: .25rem; align-items: center; margin-bottom: .5rem; }
-    button, .button { min-height: 44px; min-width: 44px; padding: .4rem .8rem; border-radius: 6px; border: 0; background: #1f4fbf; color: #fff; cursor: pointer; font: inherit; }
+    button, .menu-item { font: inherit; min-height: 44px; min-width: 44px; padding: 6px 12px; border: 1px solid var(--line); background: var(--win); color: var(--ink); border-radius: 8px; cursor: pointer; }
     button:disabled { opacity: .5; cursor: default; }
-    button.secondary, .button.secondary { background: #eee; color: #222; }
-    button.danger { background: #b42318; color: #fff; }
-    button.link { background: none; color: inherit; text-decoration: underline; padding: 0; min-height: 44px; }
+    button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+    button.danger { color: var(--danger); }
+    button.link { border: 0; background: none; padding: 0 6px; min-height: 44px; text-decoration: underline; }
+    button:focus-visible, [tabindex]:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+    input, textarea, select { font: inherit; padding: .4rem; width: 100%; box-sizing: border-box; min-height: 44px; background: var(--win); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; }
+    input.short { width: 6rem; }
+    input[type=file] { min-height: 0; }
+    textarea { min-height: 6rem; }
     label { display: grid; gap: .25rem; }
     label.inline { display: inline-flex; align-items: center; gap: .4rem; }
-    input, textarea, select { font: inherit; padding: .4rem; width: 100%; box-sizing: border-box; }
-    input.short { width: 6rem; }
-    .mono, textarea.mono { font-family: monospace; font-size: .8rem; }
-    table.items { width: 100%; border-collapse: collapse; }
-    table.items th, table.items td { text-align: left; padding: .6rem .5rem; border-bottom: 1px solid #d0d5dd; }
-    table.items tr { cursor: pointer; }
-    table.items tr.selected { background: #dbe6ff; }
-    table.items tr:focus-visible { outline: 3px solid #2f5fd0; outline-offset: -3px; }
-    .badge { display: inline-block; min-width: 2.6rem; font-size: .75rem; font-weight: 700; border: 1px solid #98a2b3; border-radius: 4px; padding: 0 .25rem; margin-right: .4rem; }
-    .actions { margin-top: .75rem; flex-wrap: wrap; gap: .5rem; }
-    .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
-    .backdrop { position: fixed; inset: 0; background: rgba(16, 24, 40, .5); display: flex; align-items: center; justify-content: center; padding: 1rem; z-index: 10; }
-    .dialog { background: #fff; color: #101828; border-radius: 10px; padding: 1.25rem; max-width: 460px; width: 100%; max-height: 90vh; overflow: auto; display: grid; gap: .6rem; }
-    .dialog.wide { max-width: 980px; }
-    textarea { min-height: 6rem; }
+    .lock-card { max-width: 440px; margin: 2.5rem auto; padding: 24px; border: 1px solid var(--line); border-radius: 12px; background: var(--win); display: grid; gap: 12px; }
+    .lock-card h1 { font-size: 1.4rem; margin: 0; }
+    .wide { width: 100%; }
+    .qr { display: grid; gap: .5rem; justify-items: start; }
+    .win { background: var(--win); border: 1px solid var(--line); border-radius: 12px; display: flex; flex-direction: column; min-height: 560px; }
+    .titlebar { background: var(--bar); padding: 8px 12px; border-bottom: 1px solid var(--line); border-radius: 12px 12px 0 0; }
+    .title { display: block; font-weight: 600; text-align: center; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); align-items: center; }
+    .menu-wrap { position: relative; }
+    .menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 5; min-width: 240px; background: var(--win); border: 1px solid var(--line); border-radius: 10px; padding: 6px; display: grid; gap: 2px; box-shadow: 0 6px 20px rgba(0,0,0,.18); }
+    .menu button, .menu .menu-item { width: 100%; text-align: left; border: 0; background: none; }
+    .menu.more { right: 12px; left: auto; top: 52px; }
+    .phone-only { display: none; }
+    .crumbs { padding: 4px 12px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
+    .body { display: grid; grid-template-columns: 200px 1fr 260px; flex: 1; min-height: 0; }
+    .tree { border-right: 1px solid var(--line); padding: 10px; overflow: auto; }
+    .tree ul { list-style: none; margin: 0; padding: 0; }
+    .tree li button { width: 100%; text-align: left; border: 0; background: none; min-height: 44px; }
+    .tree button[aria-current=true] { background: var(--sel); }
+    .files { overflow-x: auto; min-width: 0; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 0 12px; border-bottom: 1px solid var(--line); }
+    th { color: var(--mute); font-weight: 600; font-size: 14px; height: 40px; }
+    tr.row { height: 48px; cursor: pointer; }
+    tr.row[aria-selected=true], tr.row.selected { background: var(--sel); }
+    tr.row:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+    .type { display: inline-block; min-width: 30px; text-align: center; font-size: 12px; font-weight: 700; border: 1px solid var(--line); border-radius: 4px; margin-right: 8px; }
+    .details { border-left: 1px solid var(--line); padding: 12px 14px; overflow: auto; }
+    .details h2 { font-size: 1.1rem; margin: 0 0 8px; overflow-wrap: anywhere; }
+    .details dl { margin: 10px 0; }
+    .details dt { color: var(--mute); font-size: 13px; margin-top: 8px; }
+    .details dd { margin: 0; }
+    .note-box { padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bar); }
+    .note-box p { margin: 4px 0 0; }
+    .details-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .statusbar { border-top: 1px solid var(--line); padding: 6px 12px; color: var(--mute); font-size: 14px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; border-radius: 0 0 12px 12px; }
+    .dialog-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; padding: 12px; z-index: 10; }
+    .dialog { background: var(--win); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; width: min(560px, 100%); max-height: 94vh; overflow: auto; padding: 16px; display: grid; gap: .6rem; }
+    .dialog.wide { width: min(980px, 100%); }
     .md-split { display: grid; grid-template-columns: 1fr; gap: .75rem; }
     .md-split textarea { min-height: 40vh; font-family: ui-monospace, monospace; }
-    .preview { border: 1px solid #d0d5dd; border-radius: 6px; padding: .75rem; overflow: auto; min-height: 40vh; }
-    @media (min-width: 900px) { .md-split { grid-template-columns: 1fr 1fr; } .md-tabs { display: none; } }
+    .preview { border: 1px solid var(--line); border-radius: 6px; padding: .75rem; overflow: auto; min-height: 40vh; }
     .md-tabs { display: flex; gap: .5rem; }
-    .picker { list-style: none; padding: 0; } .picker li { padding: .25rem 0; }
-    .message { color: #b42318; }
-    .hint { color: #444; font-size: .9rem; }
-    .qr { display: grid; gap: .5rem; justify-items: start; }
+    .mono, textarea.mono { font-family: ui-monospace, monospace; font-size: .8rem; }
+    .picker { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
+    .picker button { width: 100%; text-align: left; }
+    .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+    @media (min-width: 900px) { .md-split { grid-template-columns: 1fr 1fr; } .md-tabs { display: none; } }
+    @media (max-width: 899px) { .body { grid-template-columns: 1fr; } .details, .tree { display: none; } }
+    @media (max-width: 760px) {
+      .mydata { padding: 0; margin: 0; }
+      .mydata > h1 { font-size: 1.25rem; margin: .75rem .75rem .25rem; }
+      .mydata > .lock-card { margin: 1rem .75rem; }
+      .mydata > p { margin: .75rem; }
+      .win { border-radius: 0; border: 0; min-height: 100vh; }
+      .titlebar, .statusbar { border-radius: 0; }
+      .toolbar { flex-wrap: nowrap; }
+      .hide-phone, .cols-hide { display: none; }
+      .phone-only { display: inline-flex; }
+      .dialog { width: 100%; max-height: 100vh; height: 100vh; border-radius: 0; }
+      .dialog.wide { width: 100%; }
+    }
+    @media (max-width: 360px) { .dialog button { flex: 1 1 40%; } }
   `],
 })
 export class MyDataPage implements OnInit, OnDestroy {
@@ -392,6 +498,18 @@ export class MyDataPage implements OnInit, OnDestroy {
   readonly moving = signal<Entry | null>(null);
   readonly destinations = signal<{ id: string | null; label: string }[]>([]);
   readonly renaming = signal<Entry | null>(null);
+  readonly newMenu = signal(false);
+  readonly moreMenu = signal(false);
+  readonly tree = signal<TreeNode[]>([]);
+  readonly currentId = computed(() => {
+    const f = this.folder();
+    return f.length ? f[f.length - 1].id : null;
+  });
+  readonly statusText = computed(() => {
+    const n = this.items().length;
+    const count = n === 1 ? t('mydata.countOne') : t('mydata.countMany', { count: n });
+    return this.selected() ? `${count} · ${t('mydata.selectedCount', { count: 1 })}` : count;
+  });
   readonly backupMode = signal<'backup' | 'restore' | null>(null);
   readonly backupKey = signal<CryptoKey | null>(null);
   readonly backupQr = signal<ProxyQr | null>(null);
@@ -558,6 +676,7 @@ export class MyDataPage implements OnInit, OnDestroy {
         this.keys.set(await this.loadKeys());
       }
       this.selected.set(null);
+      await this.loadTree();
     } catch (error) {
       this.message.set(messageFor(error));
     } finally {
@@ -611,6 +730,114 @@ export class MyDataPage implements OnInit, OnDestroy {
 
   select(item: Item): void {
     this.selected.set(item);
+  }
+
+  isSelected(item: Item): boolean {
+    const s = this.selected();
+    return s !== null && s.kind === item.kind && s.id === item.id;
+  }
+
+  toggleMenu(which: 'new' | 'more'): void {
+    if (which === 'new') {
+      this.newMenu.update((v) => !v);
+      this.moreMenu.set(false);
+    } else {
+      this.moreMenu.update((v) => !v);
+      this.newMenu.set(false);
+    }
+  }
+
+  /** One place for every menu entry, so each closes its menu and runs its action on this component. */
+  menuAction(name: string): void {
+    this.newMenu.set(false);
+    this.moreMenu.set(false);
+    switch (name) {
+      case 'newFolder': this.newFolder(); break;
+      case 'newTxt': this.newText('txt'); break;
+      case 'newMd': this.newText('md'); break;
+      case 'newPassword': this.newPassword(); break;
+      case 'generateKey': this.newKey('generate'); break;
+      case 'importKey': this.newKey('import'); break;
+      case 'openSelected': this.openSelected(); break;
+      case 'downloadSelected': this.downloadSelected(); break;
+      case 'renameSelected': this.renameSelected(); break;
+      case 'moveSelected': this.moveSelected(); break;
+      case 'copySelected': this.copySelected(); break;
+      case 'deleteSelected': this.deleteSelected(); break;
+      case 'backupBackup': this.openBackupDialog('backup'); break;
+      case 'backupRestore': this.openBackupDialog('restore'); break;
+      case 'lock': this.lock(); break;
+      default: break;
+    }
+  }
+
+  openSelected(): void {
+    const s = this.selected();
+    if (s) void this.openItem(s);
+  }
+
+  downloadSelected(): void {
+    const s = this.selected();
+    if (s) void this.download(s);
+  }
+
+  renameSelected(): void {
+    const s = this.selected();
+    if (s) this.rename(s);
+  }
+
+  moveSelected(): void {
+    const s = this.selected();
+    if (s) void this.pickMove(s);
+  }
+
+  copySelected(): void {
+    const s = this.selected();
+    if (s) void this.copy(s);
+  }
+
+  deleteSelected(): void {
+    const s = this.selected();
+    if (s) void this.remove(s);
+  }
+
+  /** Opens a folder from the tree: its breadcrumb is every folder from the top down to it. */
+  openFolderNode(id: string): void {
+    const byId = new Map(this.tree().map((n) => [n.id, n]));
+    const trail: { id: string; name: string }[] = [];
+    let cursor: string | null = id;
+    for (let guard = 0; cursor !== null && guard < 1000; guard++) {
+      const node = byId.get(cursor);
+      if (!node) break;
+      trail.unshift({ id: node.id, name: node.name });
+      cursor = node.parentId;
+    }
+    this.folder.set(trail);
+    void this.load();
+  }
+
+  /** The folder tree, in name order, depth first. Walks the folders the user owns. */
+  private async loadTree(): Promise<void> {
+    const key = this.key();
+    if (!key) return;
+    const out: TreeNode[] = [];
+    const walk = async (parentId: string | null, depth: number): Promise<void> => {
+      const data = await this.api.request<{ myDataList: Row[] }>(MY_DATA_LIST, { parentId });
+      const folders: Entry[] = [];
+      for (const r of data.myDataList) {
+        if (r.kind !== 'folder') continue;
+        const e = await this.decodeEntry(key, r);
+        if (e.ok) folders.push(e);
+      }
+      folders.sort((a, b) => a.name.localeCompare(b.name));
+      for (const f of folders) {
+        if (out.length >= 500) return;
+        out.push({ id: f.id, parentId: f.parentId, name: f.name, depth });
+        await walk(f.id, depth + 1);
+      }
+    };
+    await walk(null, 0);
+    this.tree.set(out);
   }
 
   async openItem(item: Item): Promise<void> {
