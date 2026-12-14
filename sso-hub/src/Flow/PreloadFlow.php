@@ -208,6 +208,25 @@ final class PreloadFlow
         return ['id' => $userId];
     }
 
+    /**
+     * Whether this tag is a backup key: an account made with createBackupKey, not a person's login tag.
+     * Unknown tags, short keys and other accounts all answer false.
+     *
+     * @param array{formatVersion: int, keyId: string, secret: string} $proof
+     */
+    public function isBackupKeyTag(array $proof): bool
+    {
+        $pepper = $this->peppers[$proof['keyId']] ?? null;
+        if ($pepper === null) {
+            return false;
+        }
+        $digest = TagVerifier::digest($pepper, $proof['secret']);
+        $stmt = $this->pdo->prepare('SELECT 1 FROM users WHERE tag_secret_hash = ? AND backup_key = 1 AND deleted_at IS NULL');
+        $stmt->execute([$digest]);
+
+        return $stmt->fetchColumn() !== false;
+    }
+
     /** Revokes a key nobody has claimed yet, so its tag no longer offers an account. */
     public function revoke(string $siteId, string $id): void
     {

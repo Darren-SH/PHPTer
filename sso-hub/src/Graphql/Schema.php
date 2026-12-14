@@ -332,6 +332,15 @@ final class Schema
                     'args' => ['input' => Type::nonNull($tagProof)],
                     'resolve' => fn (mixed $root, array $args): bool => $this->preload->isClaimable($this->proofFrom($args['input'])),
                 ],
+                'backupKeyTag' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'args' => ['input' => Type::nonNull($tagProof)],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): bool {
+                        $this->requireAdmin($ctx);
+
+                        return $this->preload->isBackupKeyTag($this->proofFrom($args['input']));
+                    },
+                ],
                 'preloadedKeys' => [
                     'type' => Type::nonNull(Type::listOf(Type::nonNull($preloadedKey))),
                     'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {

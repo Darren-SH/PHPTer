@@ -496,6 +496,26 @@ final class GraphqlTest extends DbTestCase
         self::assertSame($blob, $got['data']['proxyTapResult']);
     }
 
+    public function testAnAdminsOwnLoginTagCannotAuthoriseABackup(): void
+    {
+        $loginSecret = str_repeat('l', 45);
+        $this->pdo->prepare(
+            'INSERT INTO users (id, username, username_norm, website_id, tag_format_version, tag_model,
+                tag_pepper_kid, tag_secret_hash, created_at, deleted_at, backup_key)
+             VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, NULL, 0)'
+        )->execute(['login-admin', 'login-admin', 'login-admin', 'site1', 'NTAG213', 'a7', TagVerifier::digest($this->pepper, $loginSecret), 1]);
+
+        $pc = new RequestContext('203.0.113.8', $this->sessions->create('login-admin'));
+        $phone = new RequestContext('198.51.100.11', null);
+        $started = $this->execute('mutation($p: String!) { startProxyTap(purpose: $p) }', ['p' => 'backup'], $pc);
+        $try = $this->execute(
+            'mutation($id: ID!, $input: TagProofInput!, $blob: String!) { completeProxyTap(id: $id, input: $input, blob: $blob) }',
+            ['id' => $started['data']['startProxyTap'], 'input' => $this->tagInput($loginSecret), 'blob' => str_repeat('E', 64)],
+            $phone,
+        );
+        self::assertArrayHasKey('errors', $try, 'a backup needs a backup-key tag, not the requester\'s login tag');
+    }
+
     public function testAMyDataBackupTapCanOnlyBeCompletedByTheAccountsOwnTag(): void
     {
         $ownerSecret = str_repeat('m', 45);

@@ -71,6 +71,7 @@
   "backup.noNfc": "This browser cannot read tags. Use the phone option, or a phone with NFC.",
   "backup.notABackup": "These words are not a tag backup.",
   "backup.notABackupFile": "This is not a backup file.",
+  "backup.notBackupKey": "This tag is not a backup key. Use a backup key tag made on the Keys page.",
   "backup.notHeld": "The tag does not hold the restored key. Write it again.",
   "backup.notSameBackup": "These files are not parts of the same backup.",
   "backup.note": "These words are the tag's key. Anyone with them can sign in as you, and they open the password vault too. Keep them somewhere only you can reach. The vault key is not backed up separately.",

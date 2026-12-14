@@ -5,6 +5,7 @@ import { HubApi } from './hub-api';
 import { hubUrl } from './hub-url';
 import { NfcCancelled, nfcSupported, readTagUrl } from './nfc';
 import { proofFromTagUrl } from './tag-proof';
+import { NotBackupKey, requireBackupKeyTag } from './backup-key-check';
 import { ViewerService } from './viewer';
 import { encryptBackupParts, deriveBackupKey } from './backup-crypto';
 import { keyFromRaw } from './tag-keys';
@@ -86,9 +87,11 @@ export class AdminBackupPage implements OnInit {
       const url = await readTagUrl(this.abort!.signal);
       const proof = proofFromTagUrl(url, location.origin);
       if (!proof) throw new Error(t('errors.tagNotForService'));
+      await requireBackupKeyTag(this.api, proof);
       await this.runBackup(await deriveBackupKey(proof.secret));
     } catch (error) {
-      if (!(error instanceof NfcCancelled)) this.message.set(messageFor(error));
+      if (error instanceof NotBackupKey) this.message.set(error.message);
+      else if (!(error instanceof NfcCancelled)) this.message.set(messageFor(error));
     } finally {
       this.finish();
     }
