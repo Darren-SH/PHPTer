@@ -56,3 +56,18 @@ export async function keyMatchesCheck(key: CryptoKey, check: { iv: string; ct: s
     return false;
   }
 }
+
+/** Seals raw bytes (a file's contents) with the vault key. Same format as encryptText, without the text encoding step. */
+export async function encryptBytes(key: CryptoKey, plain: Uint8Array): Promise<{ iv: string; ct: string }> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv as BufferSource }, key, plain as BufferSource));
+
+  return { iv: b64uEncode(iv), ct: b64uEncode(ct) };
+}
+
+/** Opens bytes sealed by encryptBytes. Throws if the key is wrong or the data was changed. */
+export async function decryptBytes(key: CryptoKey, iv: string, ct: string): Promise<Uint8Array> {
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64uDecode(iv) as BufferSource }, key, b64uDecode(ct) as BufferSource);
+
+  return new Uint8Array(plain);
+}
