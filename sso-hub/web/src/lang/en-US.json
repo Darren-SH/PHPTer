@@ -43,6 +43,7 @@
   "admin.websites": "Websites",
   "admin.yesRemove": "Yes — remove",
   "app.brand": "SSO",
+  "app.logoAlt": "Accident Factory",
   "backup.adminNote": "The backup holds the database and the hub's settings (including the tag peppers). The file is encrypted with the key from your tag, and the hub never sees that key. Keep the file and the tag together: you need that tag to restore.",
   "backup.adminTitle": "Backup",
   "backup.backUpHint": "Tap the tag you want to back up. The words show its whole key.",
