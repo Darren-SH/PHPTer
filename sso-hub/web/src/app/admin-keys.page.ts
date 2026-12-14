@@ -1,10 +1,13 @@
 import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { messageFor } from './errors';
-import { NfcCancelled, RawTagDump, eraseTag, nfcSupported, readRawTag, readTag, writeEachTag } from './nfc';
+import { NfcCancelled, NfcOccupied, RawTagDump, eraseTag, nfcSupported, readRawTag, readTag, readTagUrl, writeEachTag, writeTagUrl } from './nfc';
 import { proofFromTagUrl } from './tag-proof';
 import { tagToWords, wordsToTag } from './tag-backup';
 import { ViewerService } from './viewer';
+import { HubApi } from './hub-api';
+import { CREATE_BACKUP_KEY, CURRENT_TAG_KEY } from './queries';
+import { randomSecret } from './register.page';
 import { TranslatePipe, t } from './i18n';
 
 /**
@@ -24,6 +27,12 @@ import { TranslatePipe, t } from './i18n';
       } @else if (!nfc) {
         <p>{{ 'keys.needsNfc' | t }}</p>
       } @else {
+        <h2>{{ 'keys.makeTitle' | t }}</h2>
+        <p>{{ 'keys.makeHint' | t }}</p>
+        <div class="row">
+          <button type="button" [disabled]="busy() || running() !== null" (click)="makeBackupKey()">{{ 'keys.makeButton' | t }}</button>
+        </div>
+
         <h2>{{ 'keys.copyTitle' | t }}</h2>
         <p>{{ 'keys.copyHint' | t }}</p>
         <div class="row">
@@ -98,6 +107,7 @@ import { TranslatePipe, t } from './i18n';
 })
 export class AdminKeysPage implements OnInit, OnDestroy {
   readonly viewer = inject(ViewerService);
+  private readonly api = inject(HubApi);
   readonly nfc = nfcSupported();
 
   /** Which run is writing right now, or null. */
@@ -199,6 +209,46 @@ export class AdminKeysPage implements OnInit, OnDestroy {
   clearPhrase(): void {
     this.phrase.set('');
     this.message.set('');
+  }
+
+  /**
+   * Makes a new backup key on a blank tag: the browser makes the secret, writes it, reads it back, then the hub records
+   * only its digest as a backup-key account. The tag is then used like any login-key tag: tap to read, or phone QR.
+   */
+  async makeBackupKey(): Promise<void> {
+    this.halt();
+    this.busy.set(true);
+    this.message.set('');
+    try {
+      const info = await this.api.request<{ currentTagKey: { formatVersion: number; keyId: string } }>(CURRENT_TAG_KEY);
+      const secret = randomSecret(591);
+      const url = `${document.baseURI}t/${info.currentTagKey.formatVersion}${info.currentTagKey.keyId}#${secret}`;
+
+      this.message.set(t('preload.tapToWrite'));
+      await writeTagUrl(url, new AbortController().signal, false);
+      this.message.set(t('preload.tapToCheck'));
+      const back = await readTagUrl(new AbortController().signal);
+      if (back !== url) {
+        this.message.set(t('preload.readBackFailed'));
+
+        return;
+      }
+
+      await this.api.request(CREATE_BACKUP_KEY, {
+        input: { formatVersion: info.currentTagKey.formatVersion, keyId: info.currentTagKey.keyId, secret, model: 'NTAG216' },
+      });
+      this.message.set(t('keys.madeKey'));
+    } catch (error) {
+      if (error instanceof NfcOccupied) {
+        this.message.set(t('preload.tagNotBlank'));
+      } else if (error instanceof NfcCancelled) {
+        this.message.set(t('preload.cancelled'));
+      } else {
+        this.message.set(messageFor(error));
+      }
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   async createFromWords(): Promise<void> {

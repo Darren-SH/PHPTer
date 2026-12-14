@@ -167,6 +167,47 @@ final class PreloadFlow
         return $rows;
     }
 
+    /**
+     * Makes a backup-key account from a freshly written tag. The admin's browser made the secret and wrote it onto the tag;
+     * the hub records only its digest. The account has no password and no name the person chose: it exists so that its tag
+     * can authorise a backup by phone (ProxyTapFlow) and seal the admin backup. Same model and length as a preloaded key.
+     *
+     * @param array{formatVersion: int, keyId: string, secret: string} $proof
+     * @return array{id: string}
+     */
+    public function createBackupKey(string $siteId, array $proof, string $model): array
+    {
+        if ($model !== self::MODEL || strlen($proof['secret']) !== self::SECRET_BYTES) {
+            throw new AppError('BAD_USER_INPUT', Lang::t('preload.needsFullKey'));
+        }
+        $digest = $this->digestFor($proof);
+
+        $taken = $this->pdo->prepare('SELECT 1 FROM users WHERE tag_secret_hash = ? UNION SELECT 1 FROM preloaded_keys WHERE tag_secret_hash = ?');
+        $taken->execute([$digest, $digest]);
+        if ($taken->fetchColumn() !== false) {
+            throw new AppError('BAD_USER_INPUT', Lang::t('registration.tagRegistered'));
+        }
+
+        $now = $this->clock->nowMs();
+        $userId = Tokens::random(32);
+        $name = 'backup-' . bin2hex(random_bytes(4));
+        $this->pdo->beginTransaction();
+        try {
+            $this->pdo->prepare(
+                'INSERT INTO users (id, username, username_norm, website_id, tag_format_version, tag_model, tag_pepper_kid, tag_secret_hash, created_at, backup_key)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)'
+            )->execute([$userId, $name, $name, $siteId, 1, self::MODEL, $proof['keyId'], $digest, $now]);
+            $this->pdo->prepare('INSERT INTO user_websites (user_id, website_id, created_at) VALUES (?, ?, ?)')
+                ->execute([$userId, $siteId, $now]);
+            $this->pdo->commit();
+        } catch (\Throwable $e) {
+            $this->pdo->rollBack();
+            throw $e;
+        }
+
+        return ['id' => $userId];
+    }
+
     /** Revokes a key nobody has claimed yet, so its tag no longer offers an account. */
     public function revoke(string $siteId, string $id): void
     {

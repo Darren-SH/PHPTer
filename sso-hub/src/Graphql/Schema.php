@@ -807,6 +807,17 @@ final class Schema
                         return true;
                     },
                 ],
+                'createBackupKey' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'args' => ['input' => Type::nonNull($tagRegistration)],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): bool {
+                        $this->requireAdmin($ctx);
+                        $input = $args['input'];
+                        $this->preload->createBackupKey($this->hubSiteId(), $this->proofFrom($input), (string) $input['model']);
+
+                        return true;
+                    },
+                ],
                 'claimPreloadedKey' => [
                     'type' => Type::nonNull($preloadedAccount),
                     'args' => [
