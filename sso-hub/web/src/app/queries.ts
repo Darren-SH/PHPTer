@@ -105,3 +105,9 @@ export const REVOKE_PRELOADED_KEY = `mutation($id: ID!) { revokePreloadedKey(id:
 export const SSH_KEYS = `query($offset: Int, $limit: Int) { sshKeys(offset: $offset, limit: $limit) { total items { id name publicKey iv ct } } }`;
 export const SAVE_SSH_KEY = `mutation($id: ID, $name: String!, $publicKey: String!, $iv: String!, $ct: String!) { saveSshKey(id: $id, name: $name, publicKey: $publicKey, iv: $iv, ct: $ct) { id name publicKey iv ct } }`;
 export const DELETE_SSH_KEY = `mutation($id: ID!) { deleteSshKey(id: $id) }`;
+
+export const MY_DATA_LIST = `query($parentId: ID) { myDataList(parentId: $parentId) { id parentId kind metaIv metaCt createdAt updatedAt } }`;
+export const MY_DATA_BODY = `query($id: ID!) { myDataBody(id: $id) { iv ct } }`;
+export const SAVE_MY_DATA_ITEM = `mutation($id: ID, $parentId: ID, $kind: String!, $metaIv: String!, $metaCt: String!, $bodyIv: String, $bodyCt: String) { saveMyDataItem(id: $id, parentId: $parentId, kind: $kind, metaIv: $metaIv, metaCt: $metaCt, bodyIv: $bodyIv, bodyCt: $bodyCt) { id parentId kind metaIv metaCt createdAt updatedAt } }`;
+export const MOVE_MY_DATA_ITEM = `mutation($id: ID!, $parentId: ID) { moveMyDataItem(id: $id, parentId: $parentId) }`;
+export const DELETE_MY_DATA_ITEM = `mutation($id: ID!) { deleteMyDataItem(id: $id) }`;
