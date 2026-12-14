@@ -13,7 +13,6 @@ import {
   decryptBytes, decryptText, deriveVaultKey, encryptBytes, encryptText, keyMatchesCheck, makeCheck,
 } from './vault-crypto';
 import { renderMarkdown } from './my-data-md';
-import { generateStandaloneSecret, standaloneKeyWords, standaloneSecretFromWords } from './standalone-backup-key';
 import { generatePassword, PASSWORD_MAX, PASSWORD_MIN } from './password-gen';
 import { generateKey, importPrivateKey, KEY_TYPES, KeyType } from './sshkey-crypto';
 import { ViewerService } from './viewer';
@@ -220,24 +219,6 @@ const dec = new TextDecoder();
                   <p class="hint">{{ 'vault.iphoneQrHint' | t }}</p>
                 </div>
               }
-              <section class="standalone" [attr.aria-label]="'mydata.standaloneTitle' | t">
-                <h3>{{ 'mydata.standaloneTitle' | t }}</h3>
-                @if (mode === 'backup') {
-                  @if (standaloneWords(); as words) {
-                    <p class="hint">{{ 'mydata.standaloneText' | t }}</p>
-                    <p class="words">{{ words.join(' ') }}</p>
-                    <label class="inline"><input type="checkbox" [checked]="standaloneWritten()" (change)="standaloneWritten.set($any($event.target).checked)">{{ 'mydata.standaloneWritten' | t }}</label>
-                    <p class="row"><button type="button" [disabled]="!standaloneWritten() || backupBusy()" (click)="useStandaloneKey()">{{ 'mydata.standaloneUse' | t }}</button></p>
-                  } @else {
-                    <p class="row"><button type="button" class="secondary" (click)="makeStandaloneKey()">{{ 'mydata.standaloneGenerate' | t }}</button></p>
-                  }
-                } @else {
-                  <label>{{ 'mydata.standaloneWordsLabel' | t }}
-                    <textarea rows="4" class="mono" [value]="standaloneText()" (input)="standaloneText.set(val($event))"></textarea>
-                  </label>
-                  <p class="row"><button type="button" class="secondary" [disabled]="!standaloneText().trim()" (click)="useStandaloneWords()">{{ 'mydata.standaloneUseWords' | t }}</button></p>
-                }
-              </section>
             } @else if (mode === 'backup') {
               <p class="hint">{{ 'mydata.backupHint' | t }}</p>
               <p class="row"><button type="button" [disabled]="backupBusy()" (click)="createBackup()">{{ 'mydata.createBackup' | t }}</button></p>
@@ -479,8 +460,6 @@ const dec = new TextDecoder();
     .picker { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
     .picker button { width: 100%; text-align: left; }
     .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
-    .standalone { border-top: 1px solid var(--line); padding-top: 10px; display: grid; gap: .5rem; }
-    .standalone h3 { margin: 0; font-size: 1rem; }
     .words { font-family: ui-monospace, monospace; border: 1px solid var(--line); border-radius: 8px; padding: 10px; background: var(--bar); overflow-wrap: anywhere; margin: 0; }
     label.inline input { width: auto; min-height: 0; }
     @media (min-width: 900px) { .md-split { grid-template-columns: 1fr 1fr; } .md-tabs { display: none; } }
@@ -552,10 +531,6 @@ export class MyDataPage implements OnInit, OnDestroy {
   readonly backupBusy = signal(false);
   readonly backupMessage = signal('');
   /** A key made here, not tied to any account or tag. Shown once as words, then only kept while the dialogue is open. */
-  readonly standaloneWords = signal<string[] | null>(null);
-  readonly standaloneSecret = signal<string | null>(null);
-  readonly standaloneWritten = signal(false);
-  readonly standaloneText = signal('');
 
   readonly previewHtml = computed(() => renderMarkdown(this.editor()?.text ?? ''));
   readonly items = computed<Item[]>(() => {
@@ -696,10 +671,6 @@ export class MyDataPage implements OnInit, OnDestroy {
     this.backupQr.set(null);
     this.backupFiles.set([]);
     this.backupMessage.set('');
-    this.standaloneWords.set(null);
-    this.standaloneSecret.set(null);
-    this.standaloneWritten.set(false);
-    this.standaloneText.set('');
   }
 
   private currentParent(): string | null {
@@ -1437,36 +1408,6 @@ export class MyDataPage implements OnInit, OnDestroy {
       this.backupMessage.set(backupFailure(error));
     } finally {
       this.backupBusy.set(false);
-    }
-  }
-
-  /** Makes a backup key that is not tied to the account or the tag. The words are shown once, for the owner to keep. */
-  async makeStandaloneKey(): Promise<void> {
-    const secret = generateStandaloneSecret();
-    this.standaloneSecret.set(secret);
-    this.standaloneWritten.set(false);
-    this.standaloneWords.set(await standaloneKeyWords(secret));
-  }
-
-  /** Uses the key just made, once the owner has confirmed the words are written down. */
-  async useStandaloneKey(): Promise<void> {
-    const secret = this.standaloneSecret();
-    if (!secret || !this.standaloneWritten()) return;
-    this.backupKey.set(await deriveMyDataBackupKey(secret));
-    this.standaloneSecret.set(null);
-    this.standaloneWords.set(null);
-    this.standaloneWritten.set(false);
-  }
-
-  /** Restores with the words of a backup key. The words are checked before they are used. */
-  async useStandaloneWords(): Promise<void> {
-    this.backupMessage.set('');
-    try {
-      const secret = await standaloneSecretFromWords(this.standaloneText());
-      this.backupKey.set(await deriveMyDataBackupKey(secret));
-      this.standaloneText.set('');
-    } catch (error) {
-      this.backupMessage.set(backupFailure(error));
     }
   }
 

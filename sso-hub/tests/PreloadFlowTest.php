@@ -9,6 +9,7 @@ use PHPTer\SsoHub\Flow\PreloadFlow;
 use PHPTer\SsoHub\Support\AppError;
 use PHPTer\SsoHub\Support\FixedClock;
 use PHPTer\SsoHub\Tests\Support\DbTestCase;
+use PDO;
 
 final class PreloadFlowTest extends DbTestCase
 {
@@ -118,5 +119,31 @@ final class PreloadFlowTest extends DbTestCase
         } catch (AppError) {
         }
         self::assertTrue($this->flow->isClaimable($second), 'the key stays unclaimed after a refused name');
+    }
+
+    public function testAnAdminCreatedBackupKeyIsAnAccountFlaggedAsBackupKey(): void
+    {
+        $key = $this->fullKey();
+        $result = $this->flow->createBackupKey($this->siteId, $key, 'NTAG216');
+
+        self::assertArrayHasKey('id', $result);
+        $row = $this->pdo->query('SELECT backup_key, tag_model, username FROM users')->fetch(PDO::FETCH_ASSOC);
+        self::assertSame(1, (int) $row['backup_key']);
+        self::assertSame('NTAG216', $row['tag_model']);
+        self::assertMatchesRegularExpression('/^backup-[0-9a-f]{8}$/', (string) $row['username'], 'the account gets no name from the person');
+    }
+
+    public function testABackupKeyNeedsTheFullLengthKeyAndAFreshTag(): void
+    {
+        try {
+            $this->flow->createBackupKey($this->siteId, ['formatVersion' => 1, 'keyId' => 'a7', 'secret' => random_bytes(45)], 'NTAG213');
+            self::fail('a short key was accepted');
+        } catch (AppError) {
+        }
+
+        $key = $this->fullKey();
+        $this->flow->createBackupKey($this->siteId, $key, 'NTAG216');
+        $this->expectException(AppError::class);
+        $this->flow->createBackupKey($this->siteId, $key, 'NTAG216');
     }
 }

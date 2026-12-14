@@ -99,6 +99,7 @@ export const CURRENT_TAG_KEY = `query { currentTagKey { formatVersion keyId } }`
 export const PRELOADED_KEY_STATUS = `query($input: TagProofInput!) { preloadedKeyStatus(input: $input) }`;
 export const CLAIM_PRELOADED_KEY = `mutation($input: TagProofInput!, $username: String!) { claimPreloadedKey(input: $input, username: $username) { userId username } }`;
 export const RESERVE_PRELOADED_KEY = `mutation($input: TagRegistrationInput!) { reservePreloadedKey(input: $input) }`;
+export const CREATE_BACKUP_KEY = `mutation($input: TagRegistrationInput!) { createBackupKey(input: $input) }`;
 export const PRELOADED_KEYS = `query { preloadedKeys { id status createdAt username } }`;
 export const REVOKE_PRELOADED_KEY = `mutation($id: ID!) { revokePreloadedKey(id: $id) }`;
 
