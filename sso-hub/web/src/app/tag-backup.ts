@@ -15,7 +15,7 @@ async function checksum(bytes: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as BufferSource)).slice(0, 2);
 }
 
-function pack(bytes: number[]): string[] {
+export function pack(bytes: number[]): string[] {
   const words: string[] = [];
   let acc = 0;
   let n = 0;
@@ -32,7 +32,7 @@ function pack(bytes: number[]): string[] {
   return words;
 }
 
-function unpack(words: string[]): Uint8Array {
+export function unpack(words: string[]): Uint8Array {
   const out: number[] = [];
   let acc = 0;
   let n = 0;
