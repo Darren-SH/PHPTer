@@ -135,3 +135,180 @@ export function groupDigits(code: string): string {
   const half = code.length / 2;
   return `${code.slice(0, half)} ${code.slice(half)}`;
 }
+
+/** Base32 text for bytes. Used to read Google's export, which carries the secret as raw bytes. */
+export function base32Encode(bytes: Uint8Array): string {
+  let bits = '';
+  for (const b of bytes) bits += b.toString(2).padStart(8, '0');
+  let out = '';
+  for (let i = 0; i < bits.length; i += 5) out += BASE32[parseInt(bits.slice(i, i + 5).padEnd(5, '0'), 2)];
+  return out;
+}
+
+/** Protobuf varint, from a position. Returns the value and the next position. */
+function varint(bytes: Uint8Array, pos: number): [number, number] {
+  let result = 0;
+  let scale = 1;
+  for (let i = 0; i < 10; i++) {
+    if (pos >= bytes.length) throw new Error('truncated');
+    const b = bytes[pos++];
+    result += (b & 0x7f) * scale;
+    if ((b & 0x80) === 0) return [result, pos];
+    scale *= 128;
+  }
+  throw new Error('varint too long');
+}
+
+/** The fields of one protobuf message: varints as numbers, length-delimited fields as bytes. */
+function protoFields(bytes: Uint8Array): { field: number; value: number | Uint8Array }[] {
+  const out: { field: number; value: number | Uint8Array }[] = [];
+  let pos = 0;
+  while (pos < bytes.length) {
+    let tag: number;
+    [tag, pos] = varint(bytes, pos);
+    const field = Math.floor(tag / 8);
+    const wire = tag % 8;
+    if (wire === 0) {
+      let value: number;
+      [value, pos] = varint(bytes, pos);
+      out.push({ field, value });
+    } else if (wire === 2) {
+      let len: number;
+      [len, pos] = varint(bytes, pos);
+      if (pos + len > bytes.length) throw new Error('truncated');
+      out.push({ field, value: bytes.slice(pos, pos + len) });
+      pos += len;
+    } else {
+      throw new Error('unsupported protobuf wire type');
+    }
+  }
+  return out;
+}
+
+const MIGRATION_ALGORITHMS: Record<number, Algorithm | 'MD5'> = { 0: 'SHA1', 1: 'SHA1', 2: 'SHA256', 3: 'SHA512', 4: 'MD5' };
+
+/**
+ * Reads an otpauth-migration:// link from Google Authenticator's export. It can hold several codes. HOTP codes are
+ * skipped; if no time-based code is in it, the link is refused.
+ */
+function readMigration(link: URL): SetupRead[] {
+  const data = link.searchParams.get('data');
+  if (data === null || data.trim() === '') return [{ ok: false, key: 'migration' }];
+  let bytes: Uint8Array;
+  let parts: { field: number; value: number | Uint8Array }[];
+  try {
+    const binary = atob(data.trim().replace(/ /g, '+'));
+    bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+    parts = protoFields(bytes);
+  } catch {
+    return [{ ok: false, key: 'migration' }];
+  }
+
+  const out: SetupRead[] = [];
+  for (const part of parts) {
+    if (part.field !== 1 || !(part.value instanceof Uint8Array)) continue;
+    let entry: { field: number; value: number | Uint8Array }[];
+    try {
+      entry = protoFields(part.value);
+    } catch {
+      return [{ ok: false, key: 'migration' }];
+    }
+    const get = (n: number): number | Uint8Array | undefined => entry.find((e) => e.field === n)?.value;
+    const type = (get(6) as number | undefined) ?? 2;
+    if (type === 1) continue; // HOTP: counter-based, not supported.
+
+    const secretBytes = get(1);
+    if (!(secretBytes instanceof Uint8Array)) {
+      out.push({ ok: false, key: 'nosecret' });
+      continue;
+    }
+    const check = checkSecret(base32Encode(secretBytes));
+    if (!check.ok) {
+      out.push(check);
+      continue;
+    }
+    const algorithm = MIGRATION_ALGORITHMS[(get(4) as number | undefined) ?? 1];
+    if (algorithm === undefined || algorithm === 'MD5') {
+      out.push({ ok: false, key: 'algorithm', a: 'MD5' });
+      continue;
+    }
+    const nameBytes = get(2);
+    const issuerBytes = get(3);
+    const name = nameBytes instanceof Uint8Array ? new TextDecoder().decode(nameBytes) : '';
+    const issuerField = issuerBytes instanceof Uint8Array ? new TextDecoder().decode(issuerBytes) : '';
+    const colon = name.indexOf(':');
+    const labelIssuer = colon >= 0 ? name.slice(0, colon).trim() : '';
+    const account = (colon >= 0 ? name.slice(colon + 1) : name).trim();
+    const issuer = (issuerField || labelIssuer).trim();
+    out.push({
+      ok: true,
+      secret: check.secret,
+      issuer: issuer.slice(0, 200),
+      account: account.slice(0, 200),
+      algorithm,
+      digits: (get(5) as number | undefined) === 2 ? 8 : 6,
+      period: 30,
+    });
+  }
+  if (out.length === 0) return [{ ok: false, key: 'hotp' }];
+  return out;
+}
+
+/**
+ * Reads everything pasted: a Google export link (several codes), an otpauth:// link, or a bare key. Each result is
+ * either a setup to store or one problem.
+ */
+export function readSetups(input: string): SetupRead[] {
+  const text = input.trim();
+  if (/^otpauth-migration:/i.test(text)) {
+    try {
+      return readMigration(new URL(text));
+    } catch {
+      return [{ ok: false, key: 'migration' }];
+    }
+  }
+  return [readSetup(text)];
+}
+
+/** One code to export: the setup values for a time-based code. */
+export interface ExportEntry { secret: string; issuer: string; account: string; algorithm: Algorithm; digits: 6 | 8 }
+
+function protoVarint(n: number): number[] {
+  const out: number[] = [];
+  while (n >= 128) {
+    out.push((n % 128) | 128);
+    n = Math.floor(n / 128);
+  }
+  out.push(n);
+  return out;
+}
+
+function protoField(field: number, value: number | number[]): number[] {
+  if (typeof value === 'number') return [...protoVarint(field * 8), ...protoVarint(value)];
+  return [...protoVarint(field * 8 + 2), ...protoVarint(value.length), ...value];
+}
+
+/**
+ * Google Authenticator's export link (otpauth-migration://offline?data=...) for these codes, so they can be imported
+ * there. The secret is raw bytes inside the link, so the link must be kept as private as the setup keys.
+ */
+export function encodeMigration(entries: ExportEntry[]): string {
+  const enc = new TextEncoder();
+  const algorithm = { SHA1: 1, SHA256: 2, SHA512: 3 } as const;
+  const bytes: number[] = [];
+  for (const e of entries) {
+    const label = e.issuer && e.account ? `${e.issuer}:${e.account}` : e.issuer || e.account;
+    const param = [
+      ...protoField(1, Array.from(base32Decode(e.secret))),
+      ...protoField(2, Array.from(enc.encode(label))),
+      ...protoField(3, Array.from(enc.encode(e.issuer))),
+      ...protoField(4, algorithm[e.algorithm]),
+      ...protoField(5, e.digits === 8 ? 2 : 1),
+      ...protoField(6, 2),
+    ];
+    bytes.push(...protoField(1, param));
+  }
+  bytes.push(...protoField(2, 1));
+  const base64 = btoa(String.fromCharCode(...bytes));
+  return `otpauth-migration://offline?data=${encodeURIComponent(base64)}`;
+}
