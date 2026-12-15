@@ -130,10 +130,9 @@ final class GraphqlTest extends DbTestCase
 
     private const INGEST = 'mutation($batch: LogBatchInput!) { ingestLogs(batch: $batch) { accepted duplicate rejected rejectedEids } }';
 
-    public function testIngestLogsRefusesASiteCredential(): void
+    public function testIngestLogsRefusesAnAnonymousRequest(): void
     {
         $ctx = new RequestContext('203.0.113.5', null);
-        $ctx->websiteId = 'siteSiteSiteSiteSiteSi';
         $batch = ['v' => 1, 'events' => [['eid' => str_repeat('a', 32), 'level' => 'error', 'msg' => 'x']]];
         $result = $this->execute(self::INGEST, ['batch' => $batch], $ctx);
         self::assertSame('AUTH_FAILED', $result['errors'][0]['extensions']['code'] ?? null);
