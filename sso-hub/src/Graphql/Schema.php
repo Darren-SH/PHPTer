@@ -24,6 +24,7 @@ use PHPTer\SsoHub\Flow\RegistrationFlow;
 use PHPTer\SsoHub\Flow\SiteFlow;
 use PHPTer\SsoHub\Support\AppError;
 use PHPTer\SsoHub\Support\Clock;
+use PHPTer\SsoHub\Support\LogStore;
 use PHPTer\SsoHub\Vault\MyDataStore;
 use PHPTer\SsoHub\Vault\SshKeyStore;
 use PHPTer\SsoHub\Vault\VaultStore;
@@ -220,6 +221,31 @@ final class Schema
                 'username' => Type::nonNull(Type::string()),
                 // True only for hub admins. Set by the hub from its own record; a website cannot change it.
                 'isAdmin' => Type::nonNull(Type::boolean()),
+            ],
+        ]);
+
+        // Admin log browser. Times are milliseconds as Float (Int is 32-bit in GraphQL).
+        $logApp = new ObjectType([
+            'name' => 'LogApp',
+            'fields' => [
+                'name' => Type::nonNull(Type::string()),
+                'errorsLast24h' => Type::nonNull(Type::int()),
+                'errorsTotal' => Type::nonNull(Type::int()),
+                'latestAt' => Type::nonNull(Type::float()),
+            ],
+        ]);
+        $logEntry = new ObjectType([
+            'name' => 'LogEntry',
+            'fields' => [
+                'id' => Type::nonNull(Type::id()),
+                'time' => Type::nonNull(Type::float()),
+                'level' => Type::nonNull(Type::string()),
+                'app' => Type::nonNull(Type::string()),
+                'requestId' => Type::string(),
+                'op' => Type::string(),
+                'exc' => Type::string(),
+                'msg' => Type::nonNull(Type::string()),
+                'location' => Type::string(),
             ],
         ]);
 
@@ -466,6 +492,33 @@ final class Schema
                             'isAdmin' => (int) $row['is_admin'] === 1,
                             'sites' => (new SiteHome($this->pdo, $this->clock))->sites($userId),
                         ];
+                    },
+                ],
+                'logApps' => [
+                    'type' => Type::nonNull(Type::listOf(Type::nonNull($logApp))),
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $this->requireAdmin($ctx);
+
+                        return (new LogStore($this->pdo, $this->clock))->apps();
+                    },
+                ],
+                'logEntries' => [
+                    'type' => Type::nonNull(Type::listOf(Type::nonNull($logEntry))),
+                    'args' => [
+                        'app' => Type::nonNull(Type::string()),
+                        'limit' => ['type' => Type::int(), 'defaultValue' => 50],
+                        'before' => Type::float(),
+                        'beforeId' => Type::id(),
+                    ],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $this->requireAdmin($ctx);
+
+                        return (new LogStore($this->pdo, $this->clock))->entries(
+                            (string) $args['app'],
+                            (int) ($args['limit'] ?? 50),
+                            isset($args['before']) ? (float) $args['before'] : null,
+                            isset($args['beforeId']) ? (string) $args['beforeId'] : null,
+                        );
                     },
                 ],
                 'adminUsers' => [
@@ -881,6 +934,18 @@ final class Schema
                     'resolve' => fn (mixed $root, array $args, RequestContext $ctx): bool => $this->adminAction($ctx, function (WebsiteAdmin $admin) use ($args): void {
                         $admin->setReturnUrls((string) $args['id'], array_values((array) $args['returnUrls']));
                     }),
+                ],
+                'clearLogEntries' => [
+                    'type' => Type::nonNull(Type::int()),
+                    'args' => ['app' => Type::string(), 'until' => Type::float()],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): int {
+                        $this->requireAdmin($ctx);
+
+                        return (new LogStore($this->pdo, $this->clock))->clear(
+                            isset($args['app']) ? (string) $args['app'] : null,
+                            isset($args['until']) ? (float) $args['until'] : null,
+                        );
+                    },
                 ],
                 'deleteWebsite' => [
                     'type' => Type::nonNull(Type::boolean()),
