@@ -73,11 +73,12 @@ final class MyDataStoreTest extends DbTestCase
         self::assertSame([$file], array_column($this->store->list('u1', $docs), 'id'));
     }
 
-    public function testFoldersCannotBeMovedAndMovesStayInsideYourOwnFolders(): void
+    public function testFoldersMoveButNotIntoThemselves(): void
     {
         $a = $this->folder();
         $b = $this->folder();
-        $this->refused(fn () => $this->store->move('u1', $a, $b));
+        $this->store->move('u1', $a, $b);
+        $this->refused(fn () => $this->store->move('u1', $b, $b));
         $this->refused(fn () => $this->store->move('u1', $this->file(), $this->fileAsParentStub()));
     }
 

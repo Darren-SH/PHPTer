@@ -3,8 +3,9 @@ import { HubApi } from './hub-api';
 import { messageFor } from './errors';
 import { NfcCancelled, nfcSupported, readTagUrl } from './nfc';
 import {
-  DELETE_MY_DATA_ITEM, DELETE_SSH_KEY, DELETE_VAULT_ENTRY, MOVE_MY_DATA_ITEM, MY_DATA_BODY, MY_DATA_LIST,
-  SAVE_MY_DATA_ITEM, SAVE_SSH_KEY, SAVE_VAULT_ENTRY, SET_VAULT_CHECK, SSH_KEYS, VAULT_CHECK, VAULT_ENTRIES,
+  DELETE_MY_DATA_ITEM, DELETE_SSH_KEY, DELETE_VAULT_ENTRY, MOVE_MY_DATA_ITEM, MOVE_SSH_KEY, MOVE_VAULT_ENTRY,
+  MY_DATA_BODY, MY_DATA_LIST, SAVE_MY_DATA_ITEM, SAVE_SSH_KEY, SAVE_VAULT_ENTRY, SET_VAULT_CHECK, SSH_KEYS,
+  VAULT_CHECK, VAULT_ENTRIES,
 } from './queries';
 import { proofFromTagUrl } from './tag-proof';
 import { ProxyQr, requestKeyByPhone } from './proxy-tap';
@@ -27,9 +28,9 @@ interface FileSealed { name: string; note: string; size: number; type: 'txt' | '
 interface Row { id: string; parentId: string | null; kind: 'folder' | 'file'; metaIv: string; metaCt: string; createdAt: number; updatedAt: number }
 interface Entry extends Row { name: string; note: string; size: number; type: FileSealed['type'] | 'folder'; ok: boolean }
 interface Secret { title: string; username: string; password: string; notes: string }
-interface PwRow { id: string; secret: Secret | null }
+interface PwRow { id: string; parentId: string | null; secret: Secret | null }
 interface SshSealed { privateKey: string; notes: string }
-interface KeyRow { id: string; name: string; publicKey: string; iv: string; ct: string; sealed: SshSealed | null }
+interface KeyRow { id: string; parentId: string | null; name: string; publicKey: string; iv: string; ct: string; sealed: SshSealed | null }
 type ItemKind = 'folder' | 'file' | 'password' | 'ssh';
 /** One line of the list. Folders and files are inside folders; passwords and SSH keys are listed in the home folder. */
 interface Item { kind: ItemKind; id: string; name: string; note: string; size: number; updatedAt: number; ok: boolean; badge: string }
@@ -43,6 +44,8 @@ const MAX_UPLOAD = 5 * 1024 * 1024;
 const IDLE_MS = 10 * 60 * 1000;
 const HIDDEN_MS = 5 * 60 * 1000;
 const PAGE = 50;
+/** Most items one folder copy may make, so a huge folder cannot run away. */
+const COPY_MAX = 500;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
@@ -99,7 +102,7 @@ const dec = new TextDecoder();
                   @if (s.ok) { <button type="button" role="menuitem" (click)="menuAction('openSelected')">{{ 'mydata.open' | t }}</button> }
                   @if (s.kind === 'file' && s.ok && s.badge === 'FILE') { <button type="button" role="menuitem" (click)="menuAction('downloadSelected')">{{ 'mydata.download' | t }}</button> }
                   @if ((s.kind === 'folder' || s.kind === 'file') && s.ok) { <button type="button" role="menuitem" (click)="menuAction('renameSelected')">{{ 'mydata.rename' | t }}</button> }
-                  @if (s.kind === 'file' && s.ok) {
+                  @if (s.ok) {
                     <button type="button" role="menuitem" (click)="menuAction('moveSelected')">{{ 'mydata.move' | t }}</button>
                     <button type="button" role="menuitem" (click)="menuAction('copySelected')">{{ 'mydata.copy' | t }}</button>
                   }
@@ -117,7 +120,7 @@ const dec = new TextDecoder();
               @if (s.ok) { <button type="button" class="hide-phone" (click)="openSelected()">{{ 'mydata.open' | t }}</button> }
               @if (s.kind === 'file' && s.ok && s.badge === 'FILE') { <button type="button" class="hide-phone" (click)="downloadSelected()">{{ 'mydata.download' | t }}</button> }
               @if ((s.kind === 'folder' || s.kind === 'file') && s.ok) { <button type="button" class="hide-phone" (click)="renameSelected()">{{ 'mydata.rename' | t }}</button> }
-              @if (s.kind === 'file' && s.ok) {
+              @if (s.ok) {
                 <button type="button" class="hide-phone" (click)="moveSelected()">{{ 'mydata.move' | t }}</button>
                 <button type="button" class="hide-phone" (click)="copySelected()">{{ 'mydata.copy' | t }}</button>
               }
@@ -507,7 +510,7 @@ export class MyDataPage implements OnInit, OnDestroy {
   readonly keyView = signal<KeyView | null>(null);
   /** Set while a discard question is open: the close action to run if the user discards. */
   readonly confirmDiscard = signal<(() => void) | null>(null);
-  readonly moving = signal<Entry | null>(null);
+  readonly moving = signal<Item | null>(null);
   readonly destinations = signal<{ id: string | null; label: string }[]>([]);
   readonly renaming = signal<Entry | null>(null);
   readonly newMenu = signal(false);
@@ -541,13 +544,14 @@ export class MyDataPage implements OnInit, OnDestroy {
         badge: e.kind === 'folder' ? 'DIR' : !e.ok ? '?' : e.type === 'txt' ? 'TXT' : e.type === 'md' ? 'MD' : 'FILE',
       });
     }
-    if (this.folder().length === 0) {
-      for (const p of this.passwords()) {
-        out.push({ kind: 'password', id: p.id, name: p.secret?.title ?? '', note: '', size: 0, updatedAt: 0, ok: p.secret !== null, badge: p.secret ? 'PWD' : '?' });
-      }
-      for (const k of this.keys()) {
-        out.push({ kind: 'ssh', id: k.id, name: k.name, note: '', size: 0, updatedAt: 0, ok: true, badge: 'SSH' });
-      }
+    const here = this.currentId();
+    for (const p of this.passwords()) {
+      if (p.parentId !== here) continue;
+      out.push({ kind: 'password', id: p.id, name: p.secret?.title ?? '', note: '', size: 0, updatedAt: 0, ok: p.secret !== null, badge: p.secret ? 'PWD' : '?' });
+    }
+    for (const k of this.keys()) {
+      if (k.parentId !== here) continue;
+      out.push({ kind: 'ssh', id: k.id, name: k.name, note: '', size: 0, updatedAt: 0, ok: true, badge: 'SSH' });
     }
     const rank = (i: Item): number => (i.kind === 'folder' ? 0 : 1);
     return out.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
@@ -686,10 +690,8 @@ export class MyDataPage implements OnInit, OnDestroy {
       const parentId = this.currentParent();
       const data = await this.api.request<{ myDataList: Row[] }>(MY_DATA_LIST, { parentId });
       this.entries.set(await Promise.all(data.myDataList.map((r) => this.decodeEntry(key, r))));
-      if (parentId === null) {
-        this.passwords.set(await this.loadPasswords(key));
-        this.keys.set(await this.loadKeys());
-      }
+      this.passwords.set(await this.loadPasswords(key));
+      this.keys.set(await this.loadKeys());
       this.selected.set(null);
       await this.loadTree();
     } catch (error) {
@@ -702,14 +704,15 @@ export class MyDataPage implements OnInit, OnDestroy {
   private async loadPasswords(key: CryptoKey): Promise<PwRow[]> {
     const out: PwRow[] = [];
     for (let offset = 0; offset < 1000; offset += PAGE) {
-      const data = await this.api.request<{ vaultEntries: { total: number; items: { id: string; iv: string; ct: string }[] } }>(
+      const data = await this.api.request<{ vaultEntries: { total: number; items: { id: string; parentId: string | null; iv: string; ct: string }[] } }>(
         VAULT_ENTRIES, { offset, limit: PAGE },
       );
       for (const item of data.vaultEntries.items) {
+        const parentId = item.parentId ?? null;
         try {
-          out.push({ id: item.id, secret: JSON.parse(await decryptText(key, item.iv, item.ct)) as Secret });
+          out.push({ id: item.id, parentId, secret: JSON.parse(await decryptText(key, item.iv, item.ct)) as Secret });
         } catch {
-          out.push({ id: item.id, secret: null });
+          out.push({ id: item.id, parentId, secret: null });
         }
       }
       if (offset + PAGE >= data.vaultEntries.total) break;
@@ -720,10 +723,10 @@ export class MyDataPage implements OnInit, OnDestroy {
   private async loadKeys(): Promise<KeyRow[]> {
     const out: KeyRow[] = [];
     for (let offset = 0; offset < 1000; offset += PAGE) {
-      const data = await this.api.request<{ sshKeys: { total: number; items: { id: string; name: string; publicKey: string; iv: string; ct: string }[] } }>(
+      const data = await this.api.request<{ sshKeys: { total: number; items: { id: string; parentId: string | null; name: string; publicKey: string; iv: string; ct: string }[] } }>(
         SSH_KEYS, { offset, limit: PAGE },
       );
-      for (const k of data.sshKeys.items) out.push({ ...k, sealed: null });
+      for (const k of data.sshKeys.items) out.push({ ...k, parentId: k.parentId ?? null, sealed: null });
       if (offset + PAGE >= data.sshKeys.total) break;
     }
     return out;
@@ -804,7 +807,7 @@ export class MyDataPage implements OnInit, OnDestroy {
 
   moveSelected(): void {
     const s = this.selected();
-    if (s) void this.pickMove(s);
+    if (s) this.pickMove(s);
   }
 
   copySelected(): void {
@@ -1041,18 +1044,17 @@ export class MyDataPage implements OnInit, OnDestroy {
     }
   }
 
-  async pickMove(item: Item): Promise<void> {
-    const e = this.entries().find((x) => x.id === item.id);
-    if (!e) return;
-    this.moving.set(e);
-    this.destinations.set(await this.allFolders());
+  pickMove(item: Item): void {
+    this.moving.set(item);
+    this.destinations.set(this.destinationsFor(item));
   }
 
   async moveHere(parentId: string | null): Promise<void> {
-    const e = this.moving();
-    if (!e) return;
+    const item = this.moving();
+    if (!item) return;
+    const mutation = item.kind === 'password' ? MOVE_VAULT_ENTRY : item.kind === 'ssh' ? MOVE_SSH_KEY : MOVE_MY_DATA_ITEM;
     try {
-      await this.api.request(MOVE_MY_DATA_ITEM, { id: e.id, parentId });
+      await this.api.request(mutation, { id: item.id, parentId });
       this.moving.set(null);
       await this.load();
     } catch (error) {
@@ -1060,38 +1062,114 @@ export class MyDataPage implements OnInit, OnDestroy {
     }
   }
 
-  /** Every folder the user has, with its path, so the picker can show the destinations. */
-  private async allFolders(): Promise<{ id: string | null; label: string }[]> {
-    const key = this.key();
-    const out: { id: string | null; label: string }[] = [{ id: null, label: t('mydata.home') }];
-    if (!key) return out;
-    const walk = async (parentId: string | null, path: string): Promise<void> => {
-      const data = await this.api.request<{ myDataList: Row[] }>(MY_DATA_LIST, { parentId });
-      for (const r of data.myDataList) {
-        if (r.kind !== 'folder' || out.length >= 500) continue;
-        const e = await this.decodeEntry(key, r);
-        if (!e.ok) continue;
-        const label = path ? `${path} › ${e.name}` : e.name;
-        out.push({ id: r.id, label });
-        await walk(r.id, label);
+  /** Every folder with its path, except a moved folder and the folders inside it. Home is always first. */
+  private destinationsFor(item: Item): { id: string | null; label: string }[] {
+    const byId = new Map(this.tree().map((n) => [n.id, n]));
+    const under = (id: string): boolean => {
+      if (item.kind !== 'folder') return false;
+      let cursor: string | null = id;
+      for (let guard = 0; cursor !== null && guard < 1000; guard++) {
+        if (cursor === item.id) return true;
+        cursor = byId.get(cursor)?.parentId ?? null;
       }
+      return false;
     };
-    await walk(null, '');
+    const path = (id: string): string => {
+      const names: string[] = [];
+      let cursor: string | null = id;
+      for (let guard = 0; cursor !== null && guard < 1000; guard++) {
+        const node = byId.get(cursor);
+        if (!node) break;
+        names.unshift(node.name);
+        cursor = node.parentId;
+      }
+      return names.join(' › ');
+    };
+    const out: { id: string | null; label: string }[] = [{ id: null, label: t('mydata.home') }];
+    for (const node of this.tree()) {
+      if (!under(node.id)) out.push({ id: node.id, label: path(node.id) });
+    }
     return out;
   }
 
+  /** Copies an item into the folder it is in, named "(copy)". A folder copies everything inside it. */
   async copy(item: Item): Promise<void> {
     const key = this.key();
-    const e = this.entries().find((x) => x.id === item.id);
-    if (!key || !e) return;
+    if (!key) return;
+    this.busy.set(true);
     try {
-      const body = await this.api.request<{ myDataBody: Cipher }>(MY_DATA_BODY, { id: e.id });
-      const bytes = await decryptBytes(key, body.myDataBody.iv, body.myDataBody.ct);
-      await this.writeFile(null, e.parentId, `${e.name} (copy)`.slice(0, 200), e.note, e.type as FileSealed['type'], bytes, () => undefined);
+      const parent = this.parentOf(item);
+      const named = (name: string, max: number): string => `${name} (copy)`.slice(0, max);
+      if (item.kind === 'folder' || item.kind === 'file') {
+        const e = this.entries().find((x) => x.id === item.id);
+        if (!e) return;
+        if (e.kind === 'folder') await this.copyFolder(key, e, parent, named(e.name, 200), { left: COPY_MAX });
+        else await this.copyFile(key, e, parent, named(e.name, 200));
+      } else if (item.kind === 'password') {
+        const p = this.passwords().find((x) => x.id === item.id);
+        if (p?.secret) await this.storePassword(key, { ...p.secret, title: named(p.secret.title, 200) }, parent);
+      } else {
+        const k = this.keys().find((x) => x.id === item.id);
+        if (k) await this.copyKey(key, k, parent, named(k.name, 120));
+      }
       this.message.set('');
+      await this.load();
     } catch (error) {
       this.message.set(messageFor(error));
+    } finally {
+      this.busy.set(false);
     }
+  }
+
+  private parentOf(item: Item): string | null {
+    if (item.kind === 'password') return this.passwords().find((x) => x.id === item.id)?.parentId ?? null;
+    if (item.kind === 'ssh') return this.keys().find((x) => x.id === item.id)?.parentId ?? null;
+    return this.entries().find((x) => x.id === item.id)?.parentId ?? null;
+  }
+
+  private async copyFile(key: CryptoKey, e: Entry, parent: string | null, name: string): Promise<void> {
+    const body = await this.api.request<{ myDataBody: Cipher }>(MY_DATA_BODY, { id: e.id });
+    const bytes = await decryptBytes(key, body.myDataBody.iv, body.myDataBody.ct);
+    const meta = await encryptText(key, JSON.stringify({ name, note: e.note, size: bytes.byteLength, type: e.type === 'folder' ? 'other' : e.type } satisfies FileSealed));
+    const sealed = await encryptBytes(key, bytes);
+    await this.api.request(SAVE_MY_DATA_ITEM, { parentId: parent, kind: 'file', metaIv: meta.iv, metaCt: meta.ct, bodyIv: sealed.iv, bodyCt: sealed.ct });
+  }
+
+  /** Makes the new folder first, then fills it. Items that cannot be read are skipped, not copied as junk. */
+  private async copyFolder(key: CryptoKey, source: Entry, parent: string | null, name: string, budget: { left: number }): Promise<void> {
+    if (--budget.left < 0) throw new Error(t('mydata.copyTooMany'));
+    const meta = await encryptText(key, JSON.stringify({ name, note: source.note, size: 0, type: 'other' } satisfies FileSealed));
+    const made = await this.api.request<{ saveMyDataItem: { id: string } }>(SAVE_MY_DATA_ITEM, { parentId: parent, kind: 'folder', metaIv: meta.iv, metaCt: meta.ct });
+    const newId = made.saveMyDataItem.id;
+
+    const data = await this.api.request<{ myDataList: Row[] }>(MY_DATA_LIST, { parentId: source.id });
+    for (const r of data.myDataList) {
+      const e = await this.decodeEntry(key, r);
+      if (!e.ok) continue;
+      if (e.kind === 'folder') await this.copyFolder(key, e, newId, e.name, budget);
+      else await this.copyFile(key, e, newId, e.name);
+    }
+    for (const p of this.passwords()) {
+      if (p.parentId !== source.id || p.secret === null) continue;
+      if (--budget.left < 0) throw new Error(t('mydata.copyTooMany'));
+      await this.storePassword(key, p.secret, newId);
+    }
+    for (const k of this.keys()) {
+      if (k.parentId !== source.id) continue;
+      if (--budget.left < 0) throw new Error(t('mydata.copyTooMany'));
+      await this.copyKey(key, k, newId, k.name);
+    }
+  }
+
+  private async storePassword(key: CryptoKey, secret: Secret, parent: string | null): Promise<void> {
+    const sealed = await encryptText(key, JSON.stringify(secret));
+    await this.api.request(SAVE_VAULT_ENTRY, { parentId: parent, iv: sealed.iv, ct: sealed.ct });
+  }
+
+  private async copyKey(key: CryptoKey, k: KeyRow, parent: string | null, name: string): Promise<void> {
+    const sealed = k.sealed ?? (JSON.parse(await decryptText(key, k.iv, k.ct)) as SshSealed);
+    const again = await encryptText(key, JSON.stringify(sealed satisfies SshSealed));
+    await this.api.request(SAVE_SSH_KEY, { parentId: parent, name, publicKey: k.publicKey, iv: again.iv, ct: again.ct });
   }
 
   // ---- Passwords ---------------------------------------------------------
@@ -1153,7 +1231,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     this.busy.set(true);
     try {
       const sealed = await encryptText(key, JSON.stringify(pw.secret));
-      await this.api.request(SAVE_VAULT_ENTRY, { id: pw.id || null, iv: sealed.iv, ct: sealed.ct });
+      await this.api.request(SAVE_VAULT_ENTRY, { id: pw.id || null, parentId: pw.id ? null : this.currentParent(), iv: sealed.iv, ct: sealed.ct });
       this.pwEdit.set(null);
       this.message.set(t('vault.saved'));
       await this.load();
@@ -1205,7 +1283,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     try {
       const made = await make();
       const sealed = await encryptText(key, JSON.stringify({ privateKey: made.privateKey, notes } satisfies SshSealed));
-      await this.api.request(SAVE_SSH_KEY, { name, publicKey: made.publicKey, iv: sealed.iv, ct: sealed.ct });
+      await this.api.request(SAVE_SSH_KEY, { parentId: this.currentParent(), name, publicKey: made.publicKey, iv: sealed.iv, ct: sealed.ct });
       done();
       this.message.set(t('ssh.generated'));
       await this.load();
@@ -1331,16 +1409,23 @@ export class MyDataPage implements OnInit, OnDestroy {
   /** How many items a folder holds, counting everything below it. Used only for the delete question. */
   private async countBelow(id: string): Promise<number> {
     let total = 0;
+    const folders = new Set<string>([id]);
     let frontier: string[] = [id];
     while (frontier.length && total < 5000) {
       const next: string[] = [];
       for (const parent of frontier) {
         const data = await this.api.request<{ myDataList: Row[] }>(MY_DATA_LIST, { parentId: parent });
         total += data.myDataList.length;
-        next.push(...data.myDataList.filter((r) => r.kind === 'folder').map((r) => r.id));
+        for (const r of data.myDataList) {
+          if (r.kind !== 'folder') continue;
+          next.push(r.id);
+          folders.add(r.id);
+        }
       }
       frontier = next;
     }
+    total += this.passwords().filter((p) => p.parentId !== null && folders.has(p.parentId)).length;
+    total += this.keys().filter((k) => k.parentId !== null && folders.has(k.parentId)).length;
     return total;
   }
 

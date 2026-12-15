@@ -23,7 +23,7 @@ final class SshKeyStore
     {
     }
 
-    /** @return array{total: int, items: list<array{id: string, name: string, publicKey: string, iv: string, ct: string}>} */
+    /** @return array{total: int, items: list<array{id: string, parentId: ?string, name: string, publicKey: string, iv: string, ct: string}>} */
     public function page(string $userId, int $offset, int $limit): array
     {
         $limit = max(1, min(self::PAGE_MAX, $limit));
@@ -34,7 +34,7 @@ final class SshKeyStore
         $total = (int) $count->fetchColumn();
 
         $stmt = $this->pdo->prepare(
-            'SELECT id, name, public_key, iv, ct FROM ssh_keys WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT '
+            'SELECT id, parent_id, name, public_key, iv, ct FROM ssh_keys WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT '
             . $limit . ' OFFSET ' . $offset
         );
         $stmt->execute([$userId]);
@@ -43,6 +43,7 @@ final class SshKeyStore
             'total' => $total,
             'items' => array_map(static fn (array $r): array => [
                 'id' => (string) $r['id'],
+                'parentId' => $r['parent_id'] === null ? null : (string) $r['parent_id'],
                 'name' => (string) $r['name'],
                 'publicKey' => (string) $r['public_key'],
                 'iv' => (string) $r['iv'],
@@ -51,8 +52,13 @@ final class SshKeyStore
         ];
     }
 
-    /** @return array{id: string, name: string, publicKey: string, iv: string, ct: string} */
-    public function save(string $userId, ?string $id, string $name, string $publicKey, string $iv, string $ct): array
+    /**
+     * Creates or changes a key. A new key goes in the root (null) or in a folder the user owns. An existing key keeps
+     * its folder: use move() to change it.
+     *
+     * @return array{id: string, parentId: ?string, name: string, publicKey: string, iv: string, ct: string}
+     */
+    public function save(string $userId, ?string $id, string $name, string $publicKey, string $iv, string $ct, ?string $parentId = null): array
     {
         $name = trim($name);
         if ($name === '' || mb_strlen($name) > 120 || preg_match('/[\x00-\x1F\x7F]/', $name) === 1) {
@@ -73,11 +79,14 @@ final class SshKeyStore
         }
 
         $now = $this->clock->nowMs();
+        if ($id === null && $parentId !== null) {
+            $this->requireFolder($userId, $parentId);
+        }
         if ($id === null) {
             $id = Tokens::random(16);
             $this->pdo->prepare(
-                'INSERT INTO ssh_keys (id, user_id, name, public_key, iv, ct, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-            )->execute([$id, $userId, $name, $publicKey, $iv, $ct, $now, $now]);
+                'INSERT INTO ssh_keys (id, user_id, parent_id, name, public_key, iv, ct, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            )->execute([$id, $userId, $parentId, $name, $publicKey, $iv, $ct, $now, $now]);
         } else {
             $update = $this->pdo->prepare(
                 'UPDATE ssh_keys SET name = ?, public_key = ?, iv = ?, ct = ?, updated_at = ? WHERE id = ? AND user_id = ?'
@@ -88,7 +97,32 @@ final class SshKeyStore
             }
         }
 
-        return ['id' => $id, 'name' => $name, 'publicKey' => $publicKey, 'iv' => $iv, 'ct' => $ct];
+        $stored = $this->pdo->prepare('SELECT parent_id FROM ssh_keys WHERE id = ? AND user_id = ?');
+        $stored->execute([$id, $userId]);
+        $folder = $stored->fetchColumn();
+
+        return [
+            'id' => $id,
+            'parentId' => $folder === false || $folder === null ? null : (string) $folder,
+            'name' => $name,
+            'publicKey' => $publicKey,
+            'iv' => $iv,
+            'ct' => $ct,
+        ];
+    }
+
+    /** Moves a key to the root (null) or into a folder the user owns. */
+    public function move(string $userId, string $id, ?string $parentId): void
+    {
+        $exists = $this->pdo->prepare('SELECT 1 FROM ssh_keys WHERE id = ? AND user_id = ?');
+        $exists->execute([$id, $userId]);
+        if ($exists->fetchColumn() === false) {
+            throw new InvalidArgumentException(Lang::t('ssh.missing'));
+        }
+        if ($parentId !== null) {
+            $this->requireFolder($userId, $parentId);
+        }
+        $this->pdo->prepare('UPDATE ssh_keys SET parent_id = ? WHERE id = ? AND user_id = ?')->execute([$parentId, $id, $userId]);
     }
 
     public function delete(string $userId, string $id): void
@@ -97,6 +131,20 @@ final class SshKeyStore
         $stmt->execute([$id, $userId]);
         if ($stmt->rowCount() !== 1) {
             throw new InvalidArgumentException(Lang::t('ssh.missing'));
+        }
+    }
+
+    /** The parent must be a folder this user owns. Missing or someone else's folder is refused the same way. */
+    private function requireFolder(string $userId, string $parentId): void
+    {
+        $stmt = $this->pdo->prepare('SELECT kind FROM my_data_items WHERE id = ? AND user_id = ?');
+        $stmt->execute([$parentId, $userId]);
+        $kind = $stmt->fetchColumn();
+        if ($kind === false) {
+            throw new InvalidArgumentException(Lang::t('mydata.missing'));
+        }
+        if ((string) $kind !== 'folder') {
+            throw new InvalidArgumentException(Lang::t('mydata.notAFolder'));
         }
     }
 }

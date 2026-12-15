@@ -72,6 +72,7 @@ final class Schema
             'name' => 'VaultEntry',
             'fields' => [
                 'id' => Type::nonNull(Type::id()),
+                'parentId' => Type::id(),
                 'iv' => Type::nonNull(Type::string()),
                 'ct' => Type::nonNull(Type::string()),
             ],
@@ -110,6 +111,7 @@ final class Schema
             'name' => 'SshKey',
             'fields' => [
                 'id' => Type::nonNull(Type::id()),
+                'parentId' => Type::id(),
                 'name' => Type::nonNull(Type::string()),
                 'publicKey' => Type::nonNull(Type::string()),
                 'iv' => Type::nonNull(Type::string()),
@@ -667,6 +669,7 @@ final class Schema
                         'publicKey' => Type::nonNull(Type::string()),
                         'iv' => Type::nonNull(Type::string()),
                         'ct' => Type::nonNull(Type::string()),
+                        'parentId' => Type::id(),
                     ],
                     'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
                         $userId = $this->requireSession($ctx);
@@ -678,7 +681,19 @@ final class Schema
                             (string) $args['publicKey'],
                             (string) $args['iv'],
                             (string) $args['ct'],
+                            isset($args['parentId']) ? (string) $args['parentId'] : null,
                         ));
+                    },
+                ],
+                'moveSshKey' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'args' => ['id' => Type::nonNull(Type::id()), 'parentId' => Type::id()],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): bool {
+                        $userId = $this->requireSession($ctx);
+                        $parent = isset($args['parentId']) ? (string) $args['parentId'] : null;
+                        $this->sshCall(fn (SshKeyStore $s) => $s->move($userId, (string) $args['id'], $parent));
+
+                        return true;
                     },
                 ],
                 'saveMyDataItem' => [
@@ -742,6 +757,7 @@ final class Schema
                         'id' => Type::id(),
                         'iv' => Type::nonNull(Type::string()),
                         'ct' => Type::nonNull(Type::string()),
+                        'parentId' => Type::id(),
                     ],
                     'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
                         $userId = $this->requireSession($ctx);
@@ -751,7 +767,19 @@ final class Schema
                             isset($args['id']) ? (string) $args['id'] : null,
                             (string) $args['iv'],
                             (string) $args['ct'],
+                            isset($args['parentId']) ? (string) $args['parentId'] : null,
                         ));
+                    },
+                ],
+                'moveVaultEntry' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'args' => ['id' => Type::nonNull(Type::id()), 'parentId' => Type::id()],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): bool {
+                        $userId = $this->requireSession($ctx);
+                        $parent = isset($args['parentId']) ? (string) $args['parentId'] : null;
+                        $this->vaultCall(fn (VaultStore $v) => $v->move($userId, (string) $args['id'], $parent));
+
+                        return true;
                     },
                 ],
                 'deleteVaultEntry' => [

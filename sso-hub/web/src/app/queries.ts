@@ -81,9 +81,10 @@ export const COMPLETE_EXPECTED_SIGN_IN = `mutation($input: TagProofInput!) { com
 export const CONTINUE_WITH_SESSION = `mutation($requestId: ID!) { continueWithSession(requestId: $requestId) { signedIn redirectUrl } }`;
 
 export const VAULT_CHECK = `query { vaultCheck { iv ct } }`;
-export const VAULT_ENTRIES = `query($offset: Int, $limit: Int) { vaultEntries(offset: $offset, limit: $limit) { total items { id iv ct } } }`;
+export const VAULT_ENTRIES = `query($offset: Int, $limit: Int) { vaultEntries(offset: $offset, limit: $limit) { total items { id parentId iv ct } } }`;
 export const SET_VAULT_CHECK = `mutation($iv: String!, $ct: String!) { setVaultCheck(iv: $iv, ct: $ct) }`;
-export const SAVE_VAULT_ENTRY = `mutation($id: ID, $iv: String!, $ct: String!) { saveVaultEntry(id: $id, iv: $iv, ct: $ct) { id iv ct } }`;
+export const SAVE_VAULT_ENTRY = `mutation($id: ID, $parentId: ID, $iv: String!, $ct: String!) { saveVaultEntry(id: $id, parentId: $parentId, iv: $iv, ct: $ct) { id parentId iv ct } }`;
+export const MOVE_VAULT_ENTRY = `mutation($id: ID!, $parentId: ID) { moveVaultEntry(id: $id, parentId: $parentId) }`;
 export const DELETE_VAULT_ENTRY = `mutation($id: ID!) { deleteVaultEntry(id: $id) }`;
 
 export const CREATE_HUB_INVITE = `mutation($username: String!) { createHubInvite(username: $username) { registrationUrl expiresAt } }`;
@@ -104,8 +105,9 @@ export const CREATE_BACKUP_KEY = `mutation($input: TagRegistrationInput!) { crea
 export const PRELOADED_KEYS = `query { preloadedKeys { id status createdAt username } }`;
 export const REVOKE_PRELOADED_KEY = `mutation($id: ID!) { revokePreloadedKey(id: $id) }`;
 
-export const SSH_KEYS = `query($offset: Int, $limit: Int) { sshKeys(offset: $offset, limit: $limit) { total items { id name publicKey iv ct } } }`;
-export const SAVE_SSH_KEY = `mutation($id: ID, $name: String!, $publicKey: String!, $iv: String!, $ct: String!) { saveSshKey(id: $id, name: $name, publicKey: $publicKey, iv: $iv, ct: $ct) { id name publicKey iv ct } }`;
+export const SSH_KEYS = `query($offset: Int, $limit: Int) { sshKeys(offset: $offset, limit: $limit) { total items { id parentId name publicKey iv ct } } }`;
+export const SAVE_SSH_KEY = `mutation($id: ID, $parentId: ID, $name: String!, $publicKey: String!, $iv: String!, $ct: String!) { saveSshKey(id: $id, parentId: $parentId, name: $name, publicKey: $publicKey, iv: $iv, ct: $ct) { id parentId name publicKey iv ct } }`;
+export const MOVE_SSH_KEY = `mutation($id: ID!, $parentId: ID) { moveSshKey(id: $id, parentId: $parentId) }`;
 export const DELETE_SSH_KEY = `mutation($id: ID!) { deleteSshKey(id: $id) }`;
 
 export const MY_DATA_LIST = `query($parentId: ID) { myDataList(parentId: $parentId) { id parentId kind metaIv metaCt createdAt updatedAt } }`;
