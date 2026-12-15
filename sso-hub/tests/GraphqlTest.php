@@ -128,6 +128,35 @@ final class GraphqlTest extends DbTestCase
         self::assertSame('AUTH_FAILED', $result['errors'][0]['extensions']['code']);
     }
 
+    private const INGEST = 'mutation($batch: LogBatchInput!) { ingestLogs(batch: $batch) { accepted duplicate rejected rejectedEids } }';
+
+    public function testIngestLogsRefusesASiteCredential(): void
+    {
+        $ctx = new RequestContext('203.0.113.5', null);
+        $ctx->websiteId = 'siteSiteSiteSiteSiteSi';
+        $batch = ['v' => 1, 'events' => [['eid' => str_repeat('a', 32), 'level' => 'error', 'msg' => 'x']]];
+        $result = $this->execute(self::INGEST, ['batch' => $batch], $ctx);
+        self::assertSame('AUTH_FAILED', $result['errors'][0]['extensions']['code'] ?? null);
+    }
+
+    public function testIngestLogsStoresAnEventFromALogSource(): void
+    {
+        $ctx = new RequestContext('203.0.113.5', null);
+        $ctx->logSource = 'phlebas';
+        $batch = ['v' => 1, 'events' => [['eid' => str_repeat('b', 32), 'level' => 'error', 'msg' => 'x']]];
+        $result = $this->execute(self::INGEST, ['batch' => $batch], $ctx);
+        self::assertSame(['accepted' => 1, 'duplicate' => 0, 'rejected' => 0, 'rejectedEids' => []], $result['data']['ingestLogs']);
+    }
+
+    public function testIngestLogsRefusesAnOversizedBatch(): void
+    {
+        $ctx = new RequestContext('203.0.113.5', null);
+        $ctx->logSource = 'phlebas';
+        $events = array_fill(0, 41, ['eid' => str_repeat('c', 32), 'level' => 'error', 'msg' => 'x']);
+        $result = $this->execute(self::INGEST, ['batch' => ['v' => 1, 'events' => $events]], $ctx);
+        self::assertSame('BATCH_TOO_LARGE', $result['errors'][0]['extensions']['code'] ?? null);
+    }
+
     public function testLogoutClearsTheSessionCookie(): void
     {
         $token = $this->sessions->create('u1');

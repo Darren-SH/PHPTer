@@ -16,6 +16,9 @@ final class RequestContext
     public bool $clearSession = false;
     /** Set by the HTTP layer when the request carries valid website credentials (design §7). */
     public ?string $websiteId = null;
+
+    /** The app name when the request authenticated with a log-source credential, otherwise null. */
+    public ?string $logSource = null;
     /** The "waiting for a tag" cookie, read by the HTTP layer (SignInExpectation). */
     public ?string $expectationToken = null;
     public ?string $issuedExpectation = null;
