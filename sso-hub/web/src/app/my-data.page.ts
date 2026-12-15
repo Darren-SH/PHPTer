@@ -21,6 +21,7 @@ import {
   deriveMyDataBackupKey, gatherBackup, openBackup as readBackupParts, readBackup, sealBackup,
 } from './mydata-backup';
 import { TranslatePipe, t } from './i18n';
+import { codeAt, groupDigits, readSetup, secondsLeft, OtpSettings } from './totp';
 
 type Cipher = { iv: string; ct: string };
 /** A file's name, note, size and type are sealed together. */
@@ -28,10 +29,12 @@ interface FileSealed { name: string; note: string; size: number; type: 'txt' | '
 interface Row { id: string; parentId: string | null; kind: 'folder' | 'file'; metaIv: string; metaCt: string; createdAt: number; updatedAt: number }
 interface Entry extends Row { name: string; note: string; size: number; type: FileSealed['type'] | 'folder'; ok: boolean }
 interface Secret { title: string; username: string; password: string; notes: string }
-interface PwRow { id: string; parentId: string | null; secret: Secret | null }
+/** An authenticator item: the setup values, sealed with the same key as the rest of My Data. */
+interface OtpSecret extends OtpSettings { type: 'otp'; title: string; issuer: string; account: string; secret: string }
+interface PwRow { id: string; parentId: string | null; secret: Secret | null; otp: OtpSecret | null }
 interface SshSealed { privateKey: string; notes: string }
 interface KeyRow { id: string; parentId: string | null; name: string; publicKey: string; iv: string; ct: string; sealed: SshSealed | null }
-type ItemKind = 'folder' | 'file' | 'password' | 'ssh';
+type ItemKind = 'folder' | 'file' | 'password' | 'ssh' | 'otp';
 /** One line of the list. Folders and files are inside folders; passwords and SSH keys are listed in the home folder. */
 interface Item { kind: ItemKind; id: string; name: string; note: string; size: number; updatedAt: number; ok: boolean; badge: string }
 interface Editor { isNew: boolean; id: string | null; parentId: string | null; type: 'txt' | 'md'; name: string; note: string; text: string; original: string; preview: boolean }
@@ -40,6 +43,13 @@ interface KeyForm { mode: 'generate' | 'import'; name: string; notes: string; ty
 interface KeyView { row: KeyRow; notes: string; original: string }
 interface TreeNode { id: string; parentId: string | null; name: string; depth: number }
 interface Destination { id: string | null; label: string; depth: number }
+interface OtpForm { paste: string; name: string; issuer: string; error: string; invalid: boolean }
+
+/** The name for an authenticator item with no name typed: "Issuer (account)", or whichever is there. */
+function defaultTitle(issuer: string, account: string): string {
+  if (issuer && account) return `${issuer} (${account})`;
+  return issuer || account || t('mydata.otp.defaultTitle');
+}
 
 function keyOf(item: { kind: ItemKind; id: string }): string {
   return `${item.kind}:${item.id}`;
@@ -68,7 +78,7 @@ const dec = new TextDecoder();
           <p>{{ 'common.loading' | t }}</p>
         } @else {
           <section class="lock-card" role="region" [attr.aria-labelledby]="'mydata-lock-title'">
-            <h1 id="mydata-lock-title">{{ (check() === null ? 'vault.setupTitle' : 'mydata.lockedTitle') | t }}</h1>
+            <h1 id="mydata-lock-title" tabindex="-1">{{ (check() === null ? 'vault.setupTitle' : 'mydata.lockedTitle') | t }}</h1>
             <p class="mute">{{ (check() === null ? 'vault.setupText' : 'mydata.lockedText') | t }}</p>
             <button type="button" class="primary wide" [disabled]="busy() || !nfc" (click)="unlockWithTag()">{{ busy() ? ('vault.waitingForTag' | t) : ('vault.tapTag' | t) }}</button>
             <button type="button" class="wide" [disabled]="busy()" (click)="unlockByPhone()">{{ 'vault.usePhone' | t }}</button>
@@ -94,6 +104,7 @@ const dec = new TextDecoder();
                   <button type="button" role="menuitem" (click)="menuAction('newTxt')">{{ 'mydata.newText' | t }}</button>
                   <button type="button" role="menuitem" (click)="menuAction('newMd')">{{ 'mydata.newMarkdown' | t }}</button>
                   <button type="button" role="menuitem" (click)="menuAction('newPassword')">{{ 'mydata.newPassword' | t }}</button>
+                  <button type="button" role="menuitem" (click)="menuAction('newOtp')">{{ 'mydata.newOtp' | t }}</button>
                   <button type="button" role="menuitem" (click)="menuAction('generateKey')">{{ 'mydata.generateKey' | t }}</button>
                   <button type="button" role="menuitem" (click)="menuAction('importKey')">{{ 'mydata.importKey' | t }}</button>
                   <label class="menu-item">{{ 'mydata.upload' | t }}<input type="file" hidden (change)="upload($event); newMenu.set(false)"></label>
@@ -187,7 +198,7 @@ const dec = new TextDecoder();
                         (click)="select(it)" (dblclick)="openItem(it)" (keydown.enter)="openItem(it)" (keydown.space)="rowSpace(it, $event)" [title]="it.note">
                       <td class="check-col" (click)="$event.stopPropagation()"><label class="check"><input type="checkbox" [checked]="isChecked(it)" [attr.aria-label]="selectLabel(it)" (click)="rowCheck(it, $event)"></label></td>
                       <td><span class="visually-hidden">{{ kindLabel(it) }} </span><span class="type" aria-hidden="true">{{ it.badge }}</span>{{ it.ok ? it.name : ('mydata.unreadable' | t) }}</td>
-                      <td class="cols-hide mute">{{ it.kind === 'folder' || it.kind === 'password' || it.kind === 'ssh' ? '' : sizeText(it.size) }}</td>
+                      <td class="cols-hide mute">{{ it.kind === 'file' ? sizeText(it.size) : '' }}</td>
                       <td class="cols-hide mute">{{ it.updatedAt ? date(it.updatedAt) : '' }}</td>
                     </tr>
                   } @empty {
@@ -202,6 +213,30 @@ const dec = new TextDecoder();
                 <button type="button" class="sheet-close" (click)="closeSheet()">{{ 'common.close' | t }}</button>
               }
               @if (selected(); as s) {
+                @if (otpOf(s); as otp) {
+                  <h2>{{ otp.title }}</h2>
+                  <p class="mute">{{ 'mydata.otp.detailsKind' | t }}</p>
+                  @if (otpSettingsText(otp); as settings) { <p class="hint">{{ settings }}</p> }
+                  <div class="otp">
+                    <p class="otp-code">
+                      @if (otpRevealed()) {
+                        <span aria-live="off">{{ otpGrouped() }}</span>
+                      } @else {
+                        <span aria-hidden="true">••• •••</span><span class="visually-hidden">{{ 'mydata.otp.hiddenText' | t }}</span>
+                      }
+                    </p>
+                    <div class="otp-bar" [class.warn]="otpSeconds() <= 5" aria-hidden="true"><span [style.width.%]="otpSeconds() / otp.period * 100"></span></div>
+                    <p class="otp-count" [class.warn]="otpSeconds() <= 5" aria-hidden="true">{{ otpCountText() }}</p>
+                    <div class="details-actions">
+                      <button type="button" [attr.aria-pressed]="otpRevealed()" [class.pressed]="otpRevealed()" (click)="toggleOtpReveal()">{{ 'mydata.otp.showCode' | t }}</button>
+                      <button type="button" class="primary" aria-describedby="otp-copy-note" (click)="copyOtp()">{{ 'mydata.otp.copyCode' | t }}</button>
+                      <button type="button" (click)="readOtpTime()">{{ 'mydata.otp.readTime' | t }}</button>
+                    </div>
+                    <p id="otp-copy-note" class="hint">{{ copyNote() }}</p>
+                    <p class="visually-hidden" role="status" aria-live="polite">{{ otpAnnounce() }}</p>
+                    <p class="row"><button type="button" class="secondary" (click)="openSetupKey()">{{ 'mydata.otp.setupKey' | t }}</button></p>
+                  </div>
+                } @else {
                 <h2>{{ s.ok ? s.name : ('mydata.unreadable' | t) }}</h2>
                 @if (s.note) {
                   <div class="note-box"><strong>{{ 'mydata.noteHeading' | t }}</strong><p>{{ s.note }}</p></div>
@@ -217,6 +252,7 @@ const dec = new TextDecoder();
                   @if (s.ok) { <button type="button" class="primary" (click)="openSelected()">{{ 'mydata.open' | t }}</button> }
                   @if ((s.kind === 'folder' || s.kind === 'file') && s.ok) { <button type="button" (click)="renameSelected()">{{ 'mydata.rename' | t }}</button> }
                 </div>
+                }
               } @else {
                 <p class="mute">{{ 'mydata.noSelection' | t }}</p>
               }
@@ -430,6 +466,43 @@ const dec = new TextDecoder();
         </div>
       }
 
+      @if (otpForm(); as f) {
+        <div class="backdrop" (click)="closeOtpForm()">
+          <form class="dialog" role="dialog" aria-modal="true" aria-labelledby="otp-title" (click)="$event.stopPropagation()" (keydown.escape)="closeOtpForm()" (submit)="saveOtp($event)">
+            <h2 id="otp-title">{{ 'mydata.otp.addTitle' | t }}</h2>
+            <p id="otp-paste-hint" class="hint">{{ 'mydata.otp.addHint' | t }}</p>
+            <label>{{ 'mydata.otp.linkLabel' | t }}
+              <textarea id="otp-paste" name="paste" class="mono" rows="3" spellcheck="false" autocomplete="off"
+                        [attr.aria-invalid]="f.invalid ? 'true' : null" [attr.aria-describedby]="f.invalid ? 'otp-paste-hint otp-error' : 'otp-paste-hint'"
+                        [value]="f.paste" (input)="otpField('paste', val($event))"></textarea>
+            </label>
+            <label>{{ 'mydata.otp.nameLabel' | t }}
+              <input name="name" maxlength="200" [value]="f.name" (input)="otpField('name', val($event))">
+            </label>
+            <label>{{ 'mydata.otp.issuerLabel' | t }}
+              <input name="issuer" maxlength="200" [value]="f.issuer" (input)="otpField('issuer', val($event))">
+            </label>
+            @if (f.error) { <p id="otp-error" class="message" role="alert">{{ f.error }}</p> }
+            <p class="row">
+              <button type="submit" [disabled]="busy()">{{ 'mydata.otp.save' | t }}</button>
+              <button type="button" class="secondary" (click)="closeOtpForm()">{{ 'common.cancel' | t }}</button>
+            </p>
+          </form>
+        </div>
+      }
+
+      @if (otpSetup(); as sk) {
+        <div class="backdrop">
+          <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="setup-title" aria-describedby="setup-text" (click)="$event.stopPropagation()" (keydown.escape)="closeSetupKey()">
+            <h2 id="setup-title">{{ 'mydata.otp.setupTitle' | t }}</h2>
+            <p id="setup-text" class="hint">{{ 'mydata.otp.setupText' | t }}</p>
+            <p><strong>{{ 'mydata.otp.setupKeyLabel' | t }}</strong></p>
+            <p class="setup-key">{{ sk.secret }}</p>
+            <p class="row"><button type="button" id="setup-cancel" class="secondary" (click)="closeSetupKey()">{{ 'common.cancel' | t }}</button></p>
+          </div>
+        </div>
+      }
+
       @if (renaming(); as rn) {
         <div class="backdrop" (click)="renaming.set(null)">
           <div class="dialog" role="dialog" aria-modal="true" [attr.aria-label]="'mydata.renameTitle' | t" (click)="$event.stopPropagation()">
@@ -526,6 +599,14 @@ const dec = new TextDecoder();
     button[aria-disabled=true] { opacity: .5; cursor: default; }
     .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     .progress:empty { display: none; }
+    .otp-code { font-size: 2rem; font-weight: 600; letter-spacing: .08em; font-variant-numeric: tabular-nums; margin: 8px 0; }
+    .otp-bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+    .otp-bar span { display: block; height: 100%; background: var(--accent); transition: width .25s linear; }
+    .otp-bar.warn span { background: var(--danger); }
+    .otp-count.warn { color: var(--danger); }
+    .otp-count { margin: 4px 0 8px; font-size: .9rem; color: var(--mute); }
+    button.pressed { background: var(--sel); border: 2px solid var(--ink); }
+    .setup-key { font-family: ui-monospace, monospace; user-select: all; overflow-wrap: anywhere; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bar); }
     td { overflow-wrap: break-word; }
     .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
     .words { font-family: ui-monospace, monospace; border: 1px solid var(--line); border-radius: 8px; padding: 10px; background: var(--bar); overflow-wrap: anywhere; margin: 0; }
@@ -583,6 +664,13 @@ export class MyDataPage implements OnInit, OnDestroy {
   readonly anchor = signal<string | null>(null);
   readonly bulkDelete = signal<Item[] | null>(null);
   readonly progress = signal('');
+  readonly otpForm = signal<OtpForm | null>(null);
+  readonly otpSetup = signal<{ secret: string } | null>(null);
+  /** The current authenticator code, and whole seconds left in its window. Kept only while an item is open. */
+  readonly otpCode = signal('');
+  readonly otpSeconds = signal(0);
+  readonly otpRevealed = signal(false);
+  readonly otpAnnounce = signal('');
   readonly renaming = signal<Entry | null>(null);
   readonly newMenu = signal(false);
   readonly moreMenu = signal(false);
@@ -615,12 +703,18 @@ export class MyDataPage implements OnInit, OnDestroy {
     return list.length > 0 && list.every((i) => this.checked().has(keyOf(i)));
   });
   readonly someChecked = computed(() => this.checked().size > 0 && !this.allChecked());
-  readonly modalOpen = computed(() => this.moving() !== null || this.bulkDelete() !== null);
+  readonly modalOpen = computed(() => this.moving() !== null || this.bulkDelete() !== null || this.otpForm() !== null || this.otpSetup() !== null);
+  readonly otpGrouped = computed(() => (this.otpCode() ? groupDigits(this.otpCode()) : ''));
+  readonly otpCountText = computed(() => {
+    const left = this.otpSeconds();
+    return left <= 5 ? t('mydata.otp.changingIn', { n: left }) : t('mydata.otp.nextIn', { n: left });
+  });
   /** Why Download is off for the ticked items. Empty when it is allowed. */
   readonly downloadReasons = computed<string[]>(() => this.checkedItems().flatMap((i): string[] => {
     if (i.kind === 'folder') return [t('mydata.reasonDownloadFolder', { name: i.name })];
     if (i.kind === 'password') return [t('mydata.reasonDownloadPassword', { name: i.name || t('mydata.unreadable') })];
     if (i.kind === 'ssh') return [t('mydata.reasonDownloadSsh', { name: i.name })];
+    if (i.kind === 'otp') return [t('mydata.reasonDownloadOtp', { name: i.name })];
     return i.ok ? [] : [t('mydata.reasonDownloadUnreadable')];
   }));
   readonly copyReasons = computed<string[]>(() => (this.checkedItems().some((i) => !i.ok) ? [t('mydata.reasonCopyUnreadable')] : []));
@@ -630,6 +724,11 @@ export class MyDataPage implements OnInit, OnDestroy {
     return n === 1 ? t('mydata.selectedOne') : t('mydata.selectedCount', { count: n });
   });
   private opener: HTMLElement | null = null;
+  private otpTimer: ReturnType<typeof setInterval> | null = null;
+  private otpRevealTimer: ReturnType<typeof setTimeout> | null = null;
+  private otpSettings: OtpSettings | null = null;
+  private otpSecretValue = '';
+  private otpCounter = -1;
   readonly items = computed<Item[]>(() => {
     const out: Item[] = [];
     for (const e of this.entries()) {
@@ -641,6 +740,10 @@ export class MyDataPage implements OnInit, OnDestroy {
     const here = this.currentId();
     for (const p of this.passwords()) {
       if (p.parentId !== here) continue;
+      if (p.otp) {
+        out.push({ kind: 'otp', id: p.id, name: p.otp.title, note: '', size: 0, updatedAt: 0, ok: true, badge: 'OTP' });
+        continue;
+      }
       out.push({ kind: 'password', id: p.id, name: p.secret?.title ?? '', note: '', size: 0, updatedAt: 0, ok: p.secret !== null, badge: p.secret ? 'PWD' : '?' });
     }
     for (const k of this.keys()) {
@@ -750,6 +853,8 @@ export class MyDataPage implements OnInit, OnDestroy {
       this.arm(IDLE_MS);
       return;
     }
+    this.stopOtp();
+    this.otpForm.set(null);
     this.key.set(null);
     this.entries.set([]);
     this.passwords.set([]);
@@ -764,6 +869,8 @@ export class MyDataPage implements OnInit, OnDestroy {
     this.keyView.set(null);
     this.clearBackup();
     if (this.timer) clearTimeout(this.timer);
+    // The lock card is shown now. Move focus to its heading, so a keyboard user is not left on a control that is gone.
+    setTimeout(() => document.getElementById('mydata-lock-title')?.focus());
   }
 
   private clearBackup(): void {
@@ -790,6 +897,7 @@ export class MyDataPage implements OnInit, OnDestroy {
       this.passwords.set(await this.loadPasswords(key));
       this.keys.set(await this.loadKeys());
       this.selected.set(null);
+      this.stopOtp();
       this.checked.set(new Set([...this.checked()].filter((k) => this.items().some((i) => keyOf(i) === k))));
       await this.loadTree();
     } catch (error) {
@@ -808,9 +916,11 @@ export class MyDataPage implements OnInit, OnDestroy {
       for (const item of data.vaultEntries.items) {
         const parentId = item.parentId ?? null;
         try {
-          out.push({ id: item.id, parentId, secret: JSON.parse(await decryptText(key, item.iv, item.ct)) as Secret });
+          const value = JSON.parse(await decryptText(key, item.iv, item.ct)) as Secret | OtpSecret;
+          if ((value as OtpSecret).type === 'otp') out.push({ id: item.id, parentId, secret: null, otp: value as OtpSecret });
+          else out.push({ id: item.id, parentId, secret: value as Secret, otp: null });
         } catch {
-          out.push({ id: item.id, parentId, secret: null });
+          out.push({ id: item.id, parentId, secret: null, otp: null });
         }
       }
       if (offset + PAGE >= data.vaultEntries.total) break;
@@ -888,7 +998,7 @@ export class MyDataPage implements OnInit, OnDestroy {
   kindLabel(item: Item): string {
     const names: Record<string, string> = {
       DIR: 'mydata.kindFolder', PWD: 'mydata.kindPassword', SSH: 'mydata.kindSsh', TXT: 'mydata.kindText',
-      MD: 'mydata.kindMarkdown', FILE: 'mydata.kindFile',
+      MD: 'mydata.kindMarkdown', FILE: 'mydata.kindFile', OTP: 'mydata.kindOtp',
     };
     return names[item.badge] ? t(names[item.badge]) : '';
   }
@@ -897,6 +1007,8 @@ export class MyDataPage implements OnInit, OnDestroy {
   select(item: Item): void {
     this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     this.selected.set(item);
+    this.stopOtp();
+    if (item.kind === 'otp') this.startOtp(item);
     if (typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches) {
       this.detailsSheet.set(true);
       setTimeout(() => document.querySelector<HTMLElement>('.details.sheet .sheet-close')?.focus());
@@ -959,6 +1071,7 @@ export class MyDataPage implements OnInit, OnDestroy {
       case 'newTxt': this.newText('txt'); break;
       case 'newMd': this.newText('md'); break;
       case 'newPassword': this.newPassword(); break;
+      case 'newOtp': this.openOtpForm(); break;
       case 'generateKey': this.newKey('generate'); break;
       case 'importKey': this.newKey('import'); break;
       case 'openSelected': this.openSelected(); break;
@@ -1263,7 +1376,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     this.busy.set(true);
     try {
       for (const item of list) {
-        const mutation = item.kind === 'password' ? MOVE_VAULT_ENTRY : item.kind === 'ssh' ? MOVE_SSH_KEY : MOVE_MY_DATA_ITEM;
+        const mutation = item.kind === 'password' || item.kind === 'otp' ? MOVE_VAULT_ENTRY : item.kind === 'ssh' ? MOVE_SSH_KEY : MOVE_MY_DATA_ITEM;
         await this.api.request(mutation, { id: item.id, parentId: dest.id });
       }
       this.moving.set(null);
@@ -1366,7 +1479,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     try {
       for (const item of list) {
         if (inside(item)) continue;
-        if (item.kind === 'password') await this.api.request(DELETE_VAULT_ENTRY, { id: item.id });
+        if (item.kind === 'password' || item.kind === 'otp') await this.api.request(DELETE_VAULT_ENTRY, { id: item.id });
         else if (item.kind === 'ssh') await this.api.request(DELETE_SSH_KEY, { id: item.id });
         else await this.api.request(DELETE_MY_DATA_ITEM, { id: item.id });
       }
@@ -1415,6 +1528,9 @@ export class MyDataPage implements OnInit, OnDestroy {
     } else if (item.kind === 'password') {
       const p = this.passwords().find((x) => x.id === item.id);
       if (p?.secret) await this.storePassword(key, { ...p.secret, title: named(p.secret.title, 200) }, parent);
+    } else if (item.kind === 'otp') {
+      const p = this.passwords().find((x) => x.id === item.id);
+      if (p?.otp) await this.storePassword(key, { ...p.otp, title: named(p.otp.title, 200) }, parent);
     } else {
       const k = this.keys().find((x) => x.id === item.id);
       if (k) await this.copyKey(key, k, parent, named(k.name, 120));
@@ -1422,7 +1538,7 @@ export class MyDataPage implements OnInit, OnDestroy {
   }
 
   private parentOf(item: Item): string | null {
-    if (item.kind === 'password') return this.passwords().find((x) => x.id === item.id)?.parentId ?? null;
+    if (item.kind === 'password' || item.kind === 'otp') return this.passwords().find((x) => x.id === item.id)?.parentId ?? null;
     if (item.kind === 'ssh') return this.keys().find((x) => x.id === item.id)?.parentId ?? null;
     return this.entries().find((x) => x.id === item.id)?.parentId ?? null;
   }
@@ -1450,9 +1566,10 @@ export class MyDataPage implements OnInit, OnDestroy {
       else await this.copyFile(key, e, newId, e.name);
     }
     for (const p of this.passwords()) {
-      if (p.parentId !== source.id || p.secret === null) continue;
+      const value = p.otp ?? p.secret;
+      if (p.parentId !== source.id || value === null) continue;
       if (--budget.left < 0) throw new Error(t('mydata.copyTooMany'));
-      await this.storePassword(key, p.secret, newId);
+      await this.storePassword(key, value, newId);
     }
     for (const k of this.keys()) {
       if (k.parentId !== source.id) continue;
@@ -1461,8 +1578,9 @@ export class MyDataPage implements OnInit, OnDestroy {
     }
   }
 
-  private async storePassword(key: CryptoKey, secret: Secret, parent: string | null): Promise<void> {
-    const sealed = await encryptText(key, JSON.stringify(secret));
+  /** Seals a password or an authenticator item as one vault entry. */
+  private async storePassword(key: CryptoKey, value: Secret | OtpSecret, parent: string | null): Promise<void> {
+    const sealed = await encryptText(key, JSON.stringify(value));
     await this.api.request(SAVE_VAULT_ENTRY, { parentId: parent, iv: sealed.iv, ct: sealed.ct });
   }
 
@@ -1470,6 +1588,175 @@ export class MyDataPage implements OnInit, OnDestroy {
     const sealed = k.sealed ?? (JSON.parse(await decryptText(key, k.iv, k.ct)) as SshSealed);
     const again = await encryptText(key, JSON.stringify(sealed satisfies SshSealed));
     await this.api.request(SAVE_SSH_KEY, { parentId: parent, name, publicKey: k.publicKey, iv: again.iv, ct: again.ct });
+  }
+
+  // ---- Authenticator codes -----------------------------------------------
+
+  /** Computes the code for the open item, and keeps the countdown. Codes change only when the window changes. */
+  private startOtp(item: Item): void {
+    const row = this.passwords().find((x) => x.id === item.id);
+    if (!row?.otp) return;
+    const otp = row.otp;
+    this.otpSettings = { algorithm: otp.algorithm, digits: otp.digits, period: otp.period };
+    this.otpSecretValue = otp.secret;
+    this.otpCounter = -1;
+    const tick = (): void => {
+      const settings = this.otpSettings;
+      if (!settings) return;
+      const now = Date.now();
+      const counter = Math.floor(now / 1000 / settings.period);
+      if (counter !== this.otpCounter) {
+        this.otpCounter = counter;
+        void codeAt(this.otpSecretValue, settings, now).then((code) => {
+          if (counter === this.otpCounter) this.otpCode.set(code);
+        });
+      }
+      const left = secondsLeft(settings, now);
+      if (left !== this.otpSeconds()) this.otpSeconds.set(left);
+    };
+    tick();
+    this.otpTimer = setInterval(tick, 250);
+  }
+
+  /** Stops the countdown and forgets the code, the seed and any reveal. Used on leaving an item, and on lock. */
+  private stopOtp(): void {
+    if (this.otpTimer) clearInterval(this.otpTimer);
+    if (this.otpRevealTimer) clearTimeout(this.otpRevealTimer);
+    this.otpTimer = null;
+    this.otpRevealTimer = null;
+    this.otpSettings = null;
+    this.otpSecretValue = '';
+    this.otpCounter = -1;
+    this.otpCode.set('');
+    this.otpSeconds.set(0);
+    this.otpRevealed.set(false);
+    this.otpAnnounce.set('');
+    this.otpSetup.set(null);
+  }
+
+  otpOf(item: Item | null): OtpSecret | null {
+    if (!item || item.kind !== 'otp') return null;
+    return this.passwords().find((x) => x.id === item.id)?.otp ?? null;
+  }
+
+  /** Shown only when the item is not the usual 30 seconds and six digits. */
+  otpSettingsText(otp: OtpSecret): string | null {
+    if (otp.period === 30 && otp.digits === 6) return null;
+    return t('mydata.otp.settings', { digits: otp.digits, n: otp.period });
+  }
+
+  copyNote(): string {
+    return t('mydata.otp.copyNote', { seconds: this.otpSettings?.period ?? 30 });
+  }
+
+  /** Shown dots until revealed. A reveal ends after two minutes, or when the item is left or the vault locks. */
+  toggleOtpReveal(): void {
+    const on = !this.otpRevealed();
+    this.otpRevealed.set(on);
+    if (this.otpRevealTimer) clearTimeout(this.otpRevealTimer);
+    this.otpRevealTimer = on ? setTimeout(() => this.otpRevealed.set(false), 2 * 60 * 1000) : null;
+  }
+
+  /** Puts the six or eight digits on the clipboard, then tries to clear them after 30 seconds. */
+  async copyOtp(): Promise<void> {
+    const code = this.otpCode();
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      this.otpAnnounce.set(t(code.length === 8 ? 'mydata.otp.copied8' : 'mydata.otp.copied6'));
+      setTimeout(async () => {
+        try {
+          if ((await navigator.clipboard.readText()) === code) await navigator.clipboard.writeText('');
+        } catch {
+          // The browser does not allow the clipboard to be read or cleared. Nothing more to do.
+        }
+      }, 30_000);
+    } catch {
+      this.otpAnnounce.set(t('vault.copyFailed'));
+    }
+  }
+
+  readOtpTime(): void {
+    const left = this.otpSeconds();
+    this.otpAnnounce.set(left === 1 ? t('mydata.otp.secondLeft') : t('mydata.otp.secondsLeft', { n: left }));
+  }
+
+  openSetupKey(): void {
+    const otp = this.otpOf(this.selected());
+    if (!otp) return;
+    this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    this.otpSetup.set({ secret: otp.secret });
+    this.focusCancel('setup-cancel');
+  }
+
+  closeSetupKey(): void {
+    this.otpSetup.set(null);
+    this.restoreFocus();
+  }
+
+  openOtpForm(): void {
+    // Focus goes back to the New button, which stays in place.
+    this.opener = document.querySelector<HTMLElement>('.menu-wrap > button');
+    this.otpForm.set({ paste: '', name: '', issuer: '', error: '', invalid: false });
+    this.message.set('');
+    setTimeout(() => document.getElementById('otp-paste')?.focus());
+  }
+
+  closeOtpForm(): void {
+    this.otpForm.set(null);
+    this.restoreFocus();
+  }
+
+  otpField(field: 'paste' | 'name' | 'issuer', value: string): void {
+    const f = this.otpForm();
+    if (!f) return;
+    const next: OtpForm = { ...f, [field]: value };
+    if (field === 'paste') {
+      // A pasted link fills the name and issuer, when they are still empty. Validation waits for Save.
+      const read = readSetup(value);
+      if (read.ok) {
+        if (next.name === '') next.name = defaultTitle(read.issuer, read.account);
+        if (next.issuer === '') next.issuer = read.issuer;
+      }
+    }
+    this.otpForm.set(next);
+  }
+
+  /** Validates on submit only. The secret is never echoed back in a message. */
+  async saveOtp(event: Event): Promise<void> {
+    event.preventDefault();
+    const f = this.otpForm();
+    const key = this.key();
+    if (!f || !key) return;
+    const read = readSetup(f.paste);
+    if (!read.ok) {
+      this.otpForm.set({ ...f, invalid: true, error: t(`mydata.otp.${read.key}`, { p: read.p ?? 0, n: read.n ?? 0, a: read.a ?? '' }) });
+      setTimeout(() => document.getElementById('otp-paste')?.focus());
+      return;
+    }
+    const issuer = (f.issuer.trim() || read.issuer).slice(0, 200);
+    const value: OtpSecret = {
+      type: 'otp',
+      title: (f.name.trim() || defaultTitle(issuer, read.account)).slice(0, 200),
+      issuer,
+      account: read.account,
+      secret: read.secret,
+      algorithm: read.algorithm,
+      digits: read.digits,
+      period: read.period,
+    };
+    this.busy.set(true);
+    try {
+      await this.storePassword(key, value, this.currentParent());
+      this.otpForm.set(null);
+      this.restoreFocus();
+      this.message.set(t('mydata.otp.saved'));
+      await this.load();
+    } catch (error) {
+      this.message.set(messageFor(error));
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   // ---- Passwords ---------------------------------------------------------
@@ -1696,7 +1983,7 @@ export class MyDataPage implements OnInit, OnDestroy {
       : item.ok ? t('mydata.confirmDelete', { name: item.name }) : t('mydata.confirmDeleteUnreadable');
     if (!confirm(question)) return;
     try {
-      if (item.kind === 'password') await this.api.request(DELETE_VAULT_ENTRY, { id: item.id });
+      if (item.kind === 'password' || item.kind === 'otp') await this.api.request(DELETE_VAULT_ENTRY, { id: item.id });
       else if (item.kind === 'ssh') await this.api.request(DELETE_SSH_KEY, { id: item.id });
       else await this.api.request(DELETE_MY_DATA_ITEM, { id: item.id });
       this.keyView.set(null);
