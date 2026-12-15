@@ -38,4 +38,14 @@ final class SiteAuth
 
         return hash_equals((string) $stored, Tokens::hash($secret)) ? $websiteId : null;
     }
+
+    /** The name a website was registered with, or null when it is gone. Used as the app name for its logs. */
+    public function nameOf(string $websiteId): ?string
+    {
+        $stmt = $this->pdo->prepare('SELECT name FROM websites WHERE id = ? AND deleted_at IS NULL');
+        $stmt->execute([$websiteId]);
+        $name = $stmt->fetchColumn();
+
+        return $name === false ? null : (string) $name;
+    }
 }
