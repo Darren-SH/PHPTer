@@ -58,6 +58,24 @@ final class HttpAppTest extends DbTestCase
         self::assertSame(403, $response->getStatusCode());
     }
 
+    public function testAuthenticatedSiteCanCallIngestLogsThroughTheRoute(): void
+    {
+        [$id, $secret] = $this->addSite('AAAAAAAAAAAAAAAAAAAAAA', ['https://site.example.net/hub-callback.php']);
+        $body = json_encode([
+            'query' => 'mutation($batch: LogBatchInput!) { ingestLogs(batch: $batch) { accepted duplicate rejected } }',
+            'variables' => ['batch' => ['v' => 1, 'events' => [[
+                'eid' => str_repeat('d', 32), 'level' => 'error', 'msg' => 'route test',
+            ]]]],
+        ], JSON_THROW_ON_ERROR);
+
+        $response = $this->graphql((string) $body, ['x-phpter-csrf' => '1', 'Authorization' => "Bearer {$id}.{$secret}"]);
+
+        self::assertSame(200, $response->getStatusCode());
+        $decoded = json_decode((string) $response->getBody(), true);
+        self::assertArrayNotHasKey('errors', $decoded);
+        self::assertSame(['accepted' => 1, 'duplicate' => 0, 'rejected' => 0], $decoded['data']['ingestLogs']);
+    }
+
     public function testGraphqlRejectsAnotherOrigin(): void
     {
         $response = $this->graphql(self::ME, ['x-phpter-csrf' => '1'], origin: 'https://evil.example.net');
