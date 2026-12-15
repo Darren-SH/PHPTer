@@ -2,7 +2,6 @@ import { Routes } from '@angular/router';
 import { LoginPage } from './login.page';
 import { QrApprovePage } from './qr-approve.page';
 import { AdminPage } from './admin.page';
-import { MyDataPage } from './my-data.page';
 import { AdminBackupPage } from './admin-backup.page';
 import { AdminRestorePage } from './admin-restore.page';
 import { AdminInvitePage } from './admin-invite.page';
@@ -21,7 +20,7 @@ export const routes: Routes = [
   // The password and SSH key pages are now part of My Data. Old links still work.
   { path: 'vault', redirectTo: 'my-data', pathMatch: 'full' },
   { path: 'ssh-keys', redirectTo: 'my-data', pathMatch: 'full' },
-  { path: 'my-data', component: MyDataPage },
+  { path: 'my-data', loadComponent: () => import('./my-data.page').then((m) => m.MyDataPage) },
   { path: 'admin/backup', component: AdminBackupPage },
   { path: 'admin/restore', component: AdminRestorePage },
   { path: 'admin/invite', component: AdminInvitePage },

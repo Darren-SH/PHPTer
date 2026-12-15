@@ -21,6 +21,7 @@ import {
   deriveMyDataBackupKey, gatherBackup, openBackup as readBackupParts, readBackup, sealBackup,
 } from './mydata-backup';
 import { TranslatePipe, t } from './i18n';
+import { codeAt, encodeMigration, groupDigits, readSetup, readSetups, secondsLeft, SetupRead, OtpSettings } from './totp';
 
 type Cipher = { iv: string; ct: string };
 /** A file's name, note, size and type are sealed together. */
@@ -28,10 +29,12 @@ interface FileSealed { name: string; note: string; size: number; type: 'txt' | '
 interface Row { id: string; parentId: string | null; kind: 'folder' | 'file'; metaIv: string; metaCt: string; createdAt: number; updatedAt: number }
 interface Entry extends Row { name: string; note: string; size: number; type: FileSealed['type'] | 'folder'; ok: boolean }
 interface Secret { title: string; username: string; password: string; notes: string }
-interface PwRow { id: string; parentId: string | null; secret: Secret | null }
+/** An authenticator item: the setup values, sealed with the same key as the rest of My Data. */
+interface OtpSecret extends OtpSettings { type: 'otp'; title: string; issuer: string; account: string; secret: string }
+interface PwRow { id: string; parentId: string | null; secret: Secret | null; otp: OtpSecret | null }
 interface SshSealed { privateKey: string; notes: string }
 interface KeyRow { id: string; parentId: string | null; name: string; publicKey: string; iv: string; ct: string; sealed: SshSealed | null }
-type ItemKind = 'folder' | 'file' | 'password' | 'ssh';
+type ItemKind = 'folder' | 'file' | 'password' | 'ssh' | 'otp';
 /** One line of the list. Folders and files are inside folders; passwords and SSH keys are listed in the home folder. */
 interface Item { kind: ItemKind; id: string; name: string; note: string; size: number; updatedAt: number; ok: boolean; badge: string }
 interface Editor { isNew: boolean; id: string | null; parentId: string | null; type: 'txt' | 'md'; name: string; note: string; text: string; original: string; preview: boolean }
@@ -39,6 +42,18 @@ interface PwEdit { id: string; secret: Secret; original: string; genLength: numb
 interface KeyForm { mode: 'generate' | 'import'; name: string; notes: string; type: KeyType; pem: string }
 interface KeyView { row: KeyRow; notes: string; original: string }
 interface TreeNode { id: string; parentId: string | null; name: string; depth: number }
+interface Destination { id: string | null; label: string; depth: number }
+interface OtpForm { paste: string; name: string; issuer: string; error: string; invalid: boolean }
+
+/** The name for an authenticator item with no name typed: "Issuer (account)", or whichever is there. */
+function defaultTitle(issuer: string, account: string): string {
+  if (issuer && account) return `${issuer} (${account})`;
+  return issuer || account || t('mydata.otp.defaultTitle');
+}
+
+function keyOf(item: { kind: ItemKind; id: string }): string {
+  return `${item.kind}:${item.id}`;
+}
 
 const MAX_UPLOAD = 5 * 1024 * 1024;
 const IDLE_MS = 10 * 60 * 1000;
@@ -63,7 +78,7 @@ const dec = new TextDecoder();
           <p>{{ 'common.loading' | t }}</p>
         } @else {
           <section class="lock-card" role="region" [attr.aria-labelledby]="'mydata-lock-title'">
-            <h1 id="mydata-lock-title">{{ (check() === null ? 'vault.setupTitle' : 'mydata.lockedTitle') | t }}</h1>
+            <h1 id="mydata-lock-title" tabindex="-1">{{ (check() === null ? 'vault.setupTitle' : 'mydata.lockedTitle') | t }}</h1>
             <p class="mute">{{ (check() === null ? 'vault.setupText' : 'mydata.lockedText') | t }}</p>
             <button type="button" class="primary wide" [disabled]="busy() || !nfc" (click)="unlockWithTag()">{{ busy() ? ('vault.waitingForTag' | t) : ('vault.tapTag' | t) }}</button>
             <button type="button" class="wide" [disabled]="busy()" (click)="unlockByPhone()">{{ 'vault.usePhone' | t }}</button>
@@ -78,7 +93,7 @@ const dec = new TextDecoder();
           </section>
         }
       } @else {
-        <div class="win">
+        <div class="win" [attr.inert]="modalOpen() ? '' : null">
           <div class="titlebar"><span class="title">{{ 'mydata.title' | t }}</span></div>
           <div class="toolbar" role="toolbar" [attr.aria-label]="'mydata.title' | t">
             <div class="menu-wrap">
@@ -89,6 +104,7 @@ const dec = new TextDecoder();
                   <button type="button" role="menuitem" (click)="menuAction('newTxt')">{{ 'mydata.newText' | t }}</button>
                   <button type="button" role="menuitem" (click)="menuAction('newMd')">{{ 'mydata.newMarkdown' | t }}</button>
                   <button type="button" role="menuitem" (click)="menuAction('newPassword')">{{ 'mydata.newPassword' | t }}</button>
+                  <button type="button" role="menuitem" (click)="menuAction('newOtp')">{{ 'mydata.newOtp' | t }}</button>
                   <button type="button" role="menuitem" (click)="menuAction('generateKey')">{{ 'mydata.generateKey' | t }}</button>
                   <button type="button" role="menuitem" (click)="menuAction('importKey')">{{ 'mydata.importKey' | t }}</button>
                   <label class="menu-item">{{ 'mydata.upload' | t }}<input type="file" hidden (change)="upload($event); newMenu.set(false)"></label>
@@ -98,28 +114,29 @@ const dec = new TextDecoder();
             <button type="button" class="phone-only" [attr.aria-expanded]="moreMenu()" (click)="toggleMenu('more')">{{ 'mydata.more' | t }}</button>
             @if (moreMenu()) {
               <div class="menu more" role="menu">
-                @if (selected(); as s) {
+                @if (perItem(); as s) {
                   @if (s.ok) { <button type="button" role="menuitem" (click)="menuAction('openSelected')">{{ 'mydata.open' | t }}</button> }
                   @if (s.kind === 'file' && s.ok && s.badge === 'FILE') { <button type="button" role="menuitem" (click)="menuAction('downloadSelected')">{{ 'mydata.download' | t }}</button> }
-                  @if ((s.kind === 'folder' || s.kind === 'file') && s.ok) { <button type="button" role="menuitem" (click)="menuAction('renameSelected')">{{ 'mydata.rename' | t }}</button> }
+                  @if ((s.kind === 'folder' || s.kind === 'file' || s.kind === 'otp') && s.ok) { <button type="button" role="menuitem" (click)="menuAction('renameSelected')">{{ 'mydata.rename' | t }}</button> }
                   @if (s.ok) {
                     <button type="button" role="menuitem" (click)="menuAction('moveSelected')">{{ 'mydata.move' | t }}</button>
                     <button type="button" role="menuitem" (click)="menuAction('copySelected')">{{ 'mydata.copy' | t }}</button>
                   }
                   <button type="button" role="menuitem" class="danger" (click)="menuAction('deleteSelected')">{{ 'mydata.delete' | t }}</button>
                 }
-                @if (selected(); as s) {
+                @if (perItem(); as s) {
                   <button type="button" role="menuitem" (click)="menuAction('details')">{{ 'mydata.details' | t }}</button>
                 }
+                <button type="button" role="menuitem" (click)="openExport()">{{ 'mydata.otp.exportButton' | t }}</button>
                 <button type="button" role="menuitem" (click)="menuAction('backupBackup')">{{ 'mydata.backupButton' | t }}</button>
                 <button type="button" role="menuitem" (click)="menuAction('backupRestore')">{{ 'mydata.restoreButton' | t }}</button>
                 <button type="button" role="menuitem" (click)="menuAction('lock')">{{ 'mydata.lock' | t }}</button>
               </div>
             }
-            @if (selected(); as s) {
+            @if (perItem(); as s) {
               @if (s.ok) { <button type="button" class="hide-phone" (click)="openSelected()">{{ 'mydata.open' | t }}</button> }
               @if (s.kind === 'file' && s.ok && s.badge === 'FILE') { <button type="button" class="hide-phone" (click)="downloadSelected()">{{ 'mydata.download' | t }}</button> }
-              @if ((s.kind === 'folder' || s.kind === 'file') && s.ok) { <button type="button" class="hide-phone" (click)="renameSelected()">{{ 'mydata.rename' | t }}</button> }
+              @if ((s.kind === 'folder' || s.kind === 'file' || s.kind === 'otp') && s.ok) { <button type="button" class="hide-phone" (click)="renameSelected()">{{ 'mydata.rename' | t }}</button> }
               @if (s.ok) {
                 <button type="button" class="hide-phone" (click)="moveSelected()">{{ 'mydata.move' | t }}</button>
                 <button type="button" class="hide-phone" (click)="copySelected()">{{ 'mydata.copy' | t }}</button>
@@ -127,10 +144,27 @@ const dec = new TextDecoder();
               <button type="button" class="danger hide-phone" (click)="deleteSelected()">{{ 'mydata.delete' | t }}</button>
             }
             <span class="spacer"></span>
+            <button type="button" class="hide-phone" (click)="openExport()">{{ 'mydata.otp.exportButton' | t }}</button>
             <button type="button" class="hide-phone" (click)="openBackupDialog('backup')">{{ 'mydata.backupButton' | t }}</button>
             <button type="button" class="hide-phone" (click)="openBackupDialog('restore')">{{ 'mydata.restoreButton' | t }}</button>
             <button type="button" (click)="lock()">{{ 'mydata.lock' | t }}</button>
           </div>
+
+          @if (checkedItems().length > 0) {
+            <div class="selbar" role="toolbar" [attr.aria-label]="'mydata.selectionActions' | t">
+              <span class="sel-count" role="status">{{ selectionText() }}</span>
+              <button type="button" (click)="bulkMove()">{{ 'mydata.move' | t }}</button>
+              <button type="button" [attr.aria-disabled]="copyReasons().length > 0 ? 'true' : null" [attr.aria-describedby]="barReasons().length > 0 ? 'bar-reasons' : null" (click)="bulkCopy()">{{ 'mydata.copy' | t }}</button>
+              <button type="button" [attr.aria-disabled]="downloadReasons().length > 0 ? 'true' : null" [attr.aria-describedby]="barReasons().length > 0 ? 'bar-reasons' : null" (click)="bulkDownload()">{{ 'mydata.download' | t }}</button>
+              <button type="button" class="danger" (click)="openBulkDelete()">{{ 'mydata.delete' | t }}</button>
+              <button type="button" class="secondary" (click)="clearChecks()">{{ 'mydata.clearSelection' | t }}</button>
+              @if (barReasons().length > 0) {
+                <ul id="bar-reasons" class="reasons">
+                  @for (r of barReasons(); track r) { <li>{{ r }}</li> }
+                </ul>
+              }
+            </div>
+          }
 
           <nav class="crumbs" [attr.aria-label]="'mydata.location' | t">
             <button type="button" class="link" (click)="goTo(-1)">{{ 'mydata.home' | t }}</button>
@@ -156,27 +190,55 @@ const dec = new TextDecoder();
 
             <section class="files" [attr.aria-label]="'mydata.files' | t">
               <table>
-                <thead><tr><th scope="col">{{ 'mydata.name' | t }}</th><th scope="col" class="cols-hide">{{ 'mydata.size' | t }}</th><th scope="col" class="cols-hide">{{ 'mydata.updated' | t }}</th></tr></thead>
+                <thead><tr>
+                  <th scope="col" class="check-col"><label class="check"><input type="checkbox" [checked]="allChecked()" [indeterminate]="someChecked()" (change)="toggleAll()" [attr.aria-label]="'mydata.selectAll' | t"></label></th>
+                  <th scope="col">{{ 'mydata.name' | t }}</th><th scope="col" class="cols-hide">{{ 'mydata.size' | t }}</th><th scope="col" class="cols-hide">{{ 'mydata.updated' | t }}</th>
+                </tr></thead>
                 <tbody>
                   @for (it of items(); track it.kind + it.id) {
                     <tr class="item-row" tabindex="0" [attr.aria-selected]="isSelected(it)" [class.selected]="isSelected(it)"
-                        (click)="select(it)" (dblclick)="openItem(it)" (keydown.enter)="openItem(it)" [title]="it.note">
-                      <td><span class="type" aria-hidden="true">{{ it.badge }}</span>{{ it.ok ? it.name : ('mydata.unreadable' | t) }}</td>
-                      <td class="cols-hide mute">{{ it.kind === 'folder' || it.kind === 'password' || it.kind === 'ssh' ? '' : sizeText(it.size) }}</td>
+                        (click)="select(it)" (dblclick)="openItem(it)" (keydown.enter)="openItem(it)" (keydown.space)="rowSpace(it, $event)" [title]="it.note">
+                      <td class="check-col" (click)="$event.stopPropagation()"><label class="check"><input type="checkbox" [checked]="isChecked(it)" [attr.aria-label]="selectLabel(it)" (click)="rowCheck(it, $event)"></label></td>
+                      <td><span class="visually-hidden">{{ kindLabel(it) }} </span><span class="type" aria-hidden="true">{{ it.badge }}</span>{{ it.ok ? it.name : ('mydata.unreadable' | t) }}</td>
+                      <td class="cols-hide mute">{{ it.kind === 'file' ? sizeText(it.size) : '' }}</td>
                       <td class="cols-hide mute">{{ it.updatedAt ? date(it.updatedAt) : '' }}</td>
                     </tr>
                   } @empty {
-                    <tr><td colspan="3" class="mute">{{ loading() ? ('common.loading' | t) : ('mydata.empty' | t) }}</td></tr>
+                    <tr><td colspan="4" class="mute">{{ loading() ? ('common.loading' | t) : ('mydata.empty' | t) }}</td></tr>
                   }
                 </tbody>
               </table>
             </section>
 
-            <aside class="details" [class.sheet]="detailsSheet()" [attr.aria-label]="'mydata.details' | t">
+            <aside class="details" [class.sheet]="detailsSheet()" [attr.aria-label]="'mydata.details' | t" (keydown.escape)="detailsSheet() ? closeSheet() : null">
               @if (detailsSheet()) {
-                <button type="button" class="sheet-close" (click)="detailsSheet.set(false)">{{ 'common.close' | t }}</button>
+                <button type="button" class="sheet-close" (click)="closeSheet()">{{ 'common.close' | t }}</button>
               }
               @if (selected(); as s) {
+                @if (otpOf(s); as otp) {
+                  <h2>{{ otp.title }}</h2>
+                  <p class="mute">{{ 'mydata.otp.detailsKind' | t }}</p>
+                  @if (otpSettingsText(otp); as settings) { <p class="hint">{{ settings }}</p> }
+                  <div class="otp">
+                    <p class="otp-code">
+                      @if (otpRevealed()) {
+                        <span aria-live="off">{{ otpGrouped() }}</span>
+                      } @else {
+                        <span aria-hidden="true">••• •••</span><span class="visually-hidden">{{ 'mydata.otp.hiddenText' | t }}</span>
+                      }
+                    </p>
+                    <div class="otp-bar" [class.warn]="otpSeconds() <= 5" aria-hidden="true"><span [style.width.%]="otpSeconds() / otp.period * 100"></span></div>
+                    <p class="otp-count" [class.warn]="otpSeconds() <= 5" aria-hidden="true">{{ otpCountText() }}</p>
+                    <div class="details-actions">
+                      <button type="button" [attr.aria-pressed]="otpRevealed()" [class.pressed]="otpRevealed()" (click)="toggleOtpReveal()">{{ 'mydata.otp.showCode' | t }}</button>
+                      <button type="button" class="primary" aria-describedby="otp-copy-note" (click)="copyOtp()">{{ 'mydata.otp.copyCode' | t }}</button>
+                      <button type="button" (click)="readOtpTime()">{{ 'mydata.otp.readTime' | t }}</button>
+                    </div>
+                    <p id="otp-copy-note" class="hint">{{ copyNote() }}</p>
+                    <p class="visually-hidden" role="status" aria-live="polite">{{ otpAnnounce() }}</p>
+                    <p class="row"><button type="button" class="secondary" (click)="openSetupKey()">{{ 'mydata.otp.setupKey' | t }}</button></p>
+                  </div>
+                } @else {
                 <h2>{{ s.ok ? s.name : ('mydata.unreadable' | t) }}</h2>
                 @if (s.note) {
                   <div class="note-box"><strong>{{ 'mydata.noteHeading' | t }}</strong><p>{{ s.note }}</p></div>
@@ -192,6 +254,7 @@ const dec = new TextDecoder();
                   @if (s.ok) { <button type="button" class="primary" (click)="openSelected()">{{ 'mydata.open' | t }}</button> }
                   @if ((s.kind === 'folder' || s.kind === 'file') && s.ok) { <button type="button" (click)="renameSelected()">{{ 'mydata.rename' | t }}</button> }
                 </div>
+                }
               } @else {
                 <p class="mute">{{ 'mydata.noSelection' | t }}</p>
               }
@@ -200,6 +263,7 @@ const dec = new TextDecoder();
 
           <div class="statusbar">
             <span>{{ statusText() }}</span>
+            <span role="status" class="progress">{{ progress() }}</span>
             <span class="mute">{{ 'mydata.encryptedShort' | t }}</span>
           </div>
         </div>
@@ -364,16 +428,107 @@ const dec = new TextDecoder();
       }
 
       @if (moving(); as mv) {
-        <div class="backdrop" (click)="moving.set(null)">
-          <div class="dialog" role="dialog" aria-modal="true" [attr.aria-label]="'mydata.moveTitle' | t" (click)="$event.stopPropagation()">
-            <h2>{{ 'mydata.moveTitle' | t }}</h2>
-            <p>{{ mv.name }}</p>
-            <ul class="picker">
-              @for (f of destinations(); track f.label) {
-                <li><button type="button" class="link" (click)="moveHere(f.id)">{{ f.label }}</button></li>
+        <div class="backdrop" (click)="closeMove()">
+          <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="pick-title" aria-describedby="pick-items pick-note" (click)="$event.stopPropagation()" (keydown.escape)="closeMove()">
+            <h2 id="pick-title">{{ pickerTitle(mv.length) }}</h2>
+            <p id="pick-note" class="hint">{{ 'mydata.pickerNote' | t }}</p>
+            <ul id="pick-items" class="picker" role="tree" [attr.aria-label]="'mydata.moveTitle' | t">
+              @for (f of destinations(); track f.id ?? 'home') {
+                <li role="none">
+                  <button type="button" role="treeitem" class="tree-item" [attr.aria-level]="f.depth + 1" [attr.aria-selected]="chosen() !== undefined && chosen()?.id === f.id ? 'true' : 'false'"
+                          [attr.aria-current]="isCurrentFolder(f) ? 'location' : null" [attr.aria-labelledby]="'pk-' + (f.id ?? 'home')" [style.padding-left.px]="f.depth * 14 + 8" (click)="chooseDestination(f)">
+                    <span [id]="'pk-' + (f.id ?? 'home')">{{ f.label }}</span>
+                  </button>
+                </li>
               }
             </ul>
-            <p class="row"><button type="button" class="secondary" (click)="moving.set(null)">{{ 'common.cancel' | t }}</button></p>
+            @if (message()) { <p class="message" role="alert">{{ message() }}</p> }
+            <p class="row">
+              <button type="button" id="pick-here" class="primary" [attr.aria-disabled]="chosen() === undefined ? 'true' : null" (click)="chosen() === undefined ? null : commitMove()">{{ 'mydata.moveHere' | t }}</button>
+              <button type="button" id="pick-cancel" class="secondary" (click)="closeMove()">{{ 'common.cancel' | t }}</button>
+            </p>
+          </div>
+        </div>
+      }
+
+      @if (bulkDelete(); as list) {
+        <div class="backdrop" (click)="closeBulkDelete()">
+          <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="del-title" aria-describedby="del-list del-desc" (click)="$event.stopPropagation()" (keydown.escape)="closeBulkDelete()">
+            <h2 id="del-title">{{ deleteTitle(list.length) }}</h2>
+            <ul id="del-list">
+              @for (i of list; track i.kind + i.id) { <li>{{ i.ok ? i.name : ('mydata.unreadable' | t) }}</li> }
+            </ul>
+            <p id="del-desc" class="hint">{{ 'mydata.bulkDeleteWarning' | t }}</p>
+            @if (message()) { <p class="message" role="alert">{{ message() }}</p> }
+            <p class="row">
+              <button type="button" id="del-cancel" class="secondary" (click)="closeBulkDelete()">{{ 'common.cancel' | t }}</button>
+              <button type="button" class="danger" [disabled]="busy()" (click)="confirmBulkDelete()">{{ 'mydata.delete' | t }}</button>
+            </p>
+          </div>
+        </div>
+      }
+
+      @if (otpForm(); as f) {
+        <div class="backdrop" (click)="closeOtpForm()">
+          <form class="dialog" role="dialog" aria-modal="true" aria-labelledby="otp-title" (click)="$event.stopPropagation()" (keydown.escape)="closeOtpForm()" (submit)="saveOtp($event)">
+            <h2 id="otp-title">{{ 'mydata.otp.addTitle' | t }}</h2>
+            <p id="otp-paste-hint" class="hint">{{ 'mydata.otp.addHint' | t }}</p>
+            <label>{{ 'mydata.otp.linkLabel' | t }}
+              <textarea id="otp-paste" name="paste" class="mono" rows="3" spellcheck="false" autocomplete="off"
+                        [attr.aria-invalid]="f.invalid ? 'true' : null" [attr.aria-describedby]="f.invalid ? 'otp-paste-hint otp-error' : 'otp-paste-hint'"
+                        [value]="f.paste" (input)="otpField('paste', val($event))"></textarea>
+            </label>
+            <label>{{ 'mydata.otp.nameLabel' | t }}
+              <input name="name" maxlength="200" [value]="f.name" (input)="otpField('name', val($event))">
+            </label>
+            <label>{{ 'mydata.otp.issuerLabel' | t }}
+              <input name="issuer" maxlength="200" [value]="f.issuer" (input)="otpField('issuer', val($event))">
+            </label>
+            @if (f.error) { <p id="otp-error" class="message" role="alert">{{ f.error }}</p> }
+            <p class="row">
+              <button type="submit" [disabled]="busy()">{{ 'mydata.otp.save' | t }}</button>
+              <button type="button" class="secondary" (click)="closeOtpForm()">{{ 'common.cancel' | t }}</button>
+            </p>
+          </form>
+        </div>
+      }
+
+      @if (otpRename(); as rn) {
+        <div class="backdrop" (click)="closeOtpRename()">
+          <form class="dialog" role="dialog" aria-modal="true" aria-labelledby="otp-rename-title" (click)="$event.stopPropagation()" (keydown.escape)="closeOtpRename()" (submit)="applyOtpRename($event)">
+            <h2 id="otp-rename-title">{{ 'mydata.renameTitle' | t }}</h2>
+            <label>{{ 'mydata.name' | t }}
+              <input id="otp-rename-name" name="name" maxlength="200" [value]="rn.name" [attr.aria-invalid]="rn.error ? 'true' : null" [attr.aria-describedby]="rn.error ? 'otp-rename-error' : null" (input)="otpRenameField(val($event))">
+            </label>
+            @if (rn.error) { <p id="otp-rename-error" class="message" role="alert">{{ rn.error }}</p> }
+            <p class="row">
+              <button type="submit" [disabled]="busy()">{{ 'mydata.save' | t }}</button>
+              <button type="button" class="secondary" (click)="closeOtpRename()">{{ 'common.cancel' | t }}</button>
+            </p>
+          </form>
+        </div>
+      }
+
+      @if (otpExport(); as ex) {
+        <div class="backdrop">
+          <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="export-title" aria-describedby="export-text" (click)="$event.stopPropagation()" (keydown.escape)="closeExport()">
+            <h2 id="export-title">{{ 'mydata.otp.exportTitle' | t }}</h2>
+            <p id="export-text" class="hint">{{ 'mydata.otp.exportText' | t }}</p>
+            <p><strong>{{ 'mydata.otp.exportLink' | t }}</strong></p>
+            <p class="setup-key">{{ ex.link }}</p>
+            <p class="row"><button type="button" id="export-cancel" class="secondary" (click)="closeExport()">{{ 'common.cancel' | t }}</button></p>
+          </div>
+        </div>
+      }
+
+      @if (otpSetup(); as sk) {
+        <div class="backdrop">
+          <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="setup-title" aria-describedby="setup-text" (click)="$event.stopPropagation()" (keydown.escape)="closeSetupKey()">
+            <h2 id="setup-title">{{ 'mydata.otp.setupTitle' | t }}</h2>
+            <p id="setup-text" class="hint">{{ 'mydata.otp.setupText' | t }}</p>
+            <p><strong>{{ 'mydata.otp.setupKeyLabel' | t }}</strong></p>
+            <p class="setup-key">{{ sk.secret }}</p>
+            <p class="row"><button type="button" id="setup-cancel" class="secondary" (click)="closeSetupKey()">{{ 'common.cancel' | t }}</button></p>
           </div>
         </div>
       }
@@ -462,6 +617,27 @@ const dec = new TextDecoder();
     .mono, textarea.mono { font-family: ui-monospace, monospace; font-size: .8rem; }
     .picker { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
     .picker button { width: 100%; text-align: left; }
+    .picker li[role=none] { margin: 0; }
+    .tree-item[aria-selected=true] { outline: 2px solid CanvasText; outline-offset: -2px; background: var(--sel); }
+    .tree-item[aria-current=location] { font-weight: 700; }
+    .check { display: flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; cursor: pointer; }
+    .check input[type=checkbox] { width: 20px; height: 20px; min-height: 0; padding: 0; margin: 0; accent-color: var(--accent); }
+    th.check-col, td.check-col { width: 44px; padding: 0; }
+    .selbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--sel); position: sticky; top: 0; z-index: 3; }
+    .selbar .sel-count { font-weight: 600; margin-right: auto; }
+    .reasons { flex-basis: 100%; margin: 0; padding-left: 1.1rem; font-size: .9rem; color: var(--mute); }
+    button[aria-disabled=true] { opacity: .5; cursor: default; }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    .progress:empty { display: none; }
+    .otp-code { font-size: 2rem; font-weight: 600; letter-spacing: .08em; font-variant-numeric: tabular-nums; margin: 8px 0; }
+    .otp-bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+    .otp-bar span { display: block; height: 100%; background: var(--accent); transition: width .25s linear; }
+    .otp-bar.warn span { background: var(--danger); }
+    .otp-count.warn { color: var(--danger); }
+    .otp-count { margin: 4px 0 8px; font-size: .9rem; color: var(--mute); }
+    button.pressed { background: var(--sel); border: 2px solid var(--ink); }
+    .setup-key { font-family: ui-monospace, monospace; user-select: all; overflow-wrap: anywhere; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bar); }
+    td { overflow-wrap: break-word; }
     .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
     .words { font-family: ui-monospace, monospace; border: 1px solid var(--line); border-radius: 8px; padding: 10px; background: var(--bar); overflow-wrap: anywhere; margin: 0; }
     label.inline input { width: auto; min-height: 0; }
@@ -510,8 +686,25 @@ export class MyDataPage implements OnInit, OnDestroy {
   readonly keyView = signal<KeyView | null>(null);
   /** Set while a discard question is open: the close action to run if the user discards. */
   readonly confirmDiscard = signal<(() => void) | null>(null);
-  readonly moving = signal<Item | null>(null);
-  readonly destinations = signal<{ id: string | null; label: string }[]>([]);
+  readonly moving = signal<Item[] | null>(null);
+  readonly chosen = signal<Destination | undefined>(undefined);
+  readonly destinations = signal<Destination[]>([]);
+  /** Items ticked in the list. Keys are kind:id. */
+  readonly checked = signal<ReadonlySet<string>>(new Set());
+  readonly anchor = signal<string | null>(null);
+  readonly bulkDelete = signal<Item[] | null>(null);
+  readonly progress = signal('');
+  readonly otpForm = signal<OtpForm | null>(null);
+  readonly otpSetup = signal<{ secret: string } | null>(null);
+  /** The Google export link for every authenticator item, shown once in a dialog. */
+  readonly otpExport = signal<{ link: string; count: number } | null>(null);
+  /** Renaming an authenticator code changes only its name; the secret and settings stay as they are. */
+  readonly otpRename = signal<{ id: string; name: string; error: string } | null>(null);
+  /** The current authenticator code, and whole seconds left in its window. Kept only while an item is open. */
+  readonly otpCode = signal('');
+  readonly otpSeconds = signal(0);
+  readonly otpRevealed = signal(false);
+  readonly otpAnnounce = signal('');
   readonly renaming = signal<Entry | null>(null);
   readonly newMenu = signal(false);
   readonly moreMenu = signal(false);
@@ -536,6 +729,40 @@ export class MyDataPage implements OnInit, OnDestroy {
   /** A key made here, not tied to any account or tag. Shown once as words, then only kept while the dialogue is open. */
 
   readonly previewHtml = computed(() => renderMarkdown(this.editor()?.text ?? ''));
+  /** The item the per-item buttons act on. They hide while anything is ticked. */
+  readonly perItem = computed(() => (this.checked().size === 0 ? this.selected() : null));
+  readonly checkedItems = computed<Item[]>(() => this.items().filter((i) => this.checked().has(keyOf(i))));
+  readonly allChecked = computed(() => {
+    const list = this.items();
+    return list.length > 0 && list.every((i) => this.checked().has(keyOf(i)));
+  });
+  readonly someChecked = computed(() => this.checked().size > 0 && !this.allChecked());
+  readonly modalOpen = computed(() => this.moving() !== null || this.bulkDelete() !== null || this.otpForm() !== null || this.otpSetup() !== null || this.otpExport() !== null || this.otpRename() !== null);
+  readonly otpGrouped = computed(() => (this.otpCode() ? groupDigits(this.otpCode()) : ''));
+  readonly otpCountText = computed(() => {
+    const left = this.otpSeconds();
+    return left <= 5 ? t('mydata.otp.changingIn', { n: left }) : t('mydata.otp.nextIn', { n: left });
+  });
+  /** Why Download is off for the ticked items. Empty when it is allowed. */
+  readonly downloadReasons = computed<string[]>(() => this.checkedItems().flatMap((i): string[] => {
+    if (i.kind === 'folder') return [t('mydata.reasonDownloadFolder', { name: i.name })];
+    if (i.kind === 'password') return [t('mydata.reasonDownloadPassword', { name: i.name || t('mydata.unreadable') })];
+    if (i.kind === 'ssh') return [t('mydata.reasonDownloadSsh', { name: i.name })];
+    if (i.kind === 'otp') return [t('mydata.reasonDownloadOtp', { name: i.name })];
+    return i.ok ? [] : [t('mydata.reasonDownloadUnreadable')];
+  }));
+  readonly copyReasons = computed<string[]>(() => (this.checkedItems().some((i) => !i.ok) ? [t('mydata.reasonCopyUnreadable')] : []));
+  readonly barReasons = computed<string[]>(() => [...new Set([...this.downloadReasons(), ...this.copyReasons()])]);
+  readonly selectionText = computed(() => {
+    const n = this.checkedItems().length;
+    return n === 1 ? t('mydata.selectedOne') : t('mydata.selectedCount', { count: n });
+  });
+  private opener: HTMLElement | null = null;
+  private otpTimer: ReturnType<typeof setInterval> | null = null;
+  private otpRevealTimer: ReturnType<typeof setTimeout> | null = null;
+  private otpSettings: OtpSettings | null = null;
+  private otpSecretValue = '';
+  private otpCounter = -1;
   readonly items = computed<Item[]>(() => {
     const out: Item[] = [];
     for (const e of this.entries()) {
@@ -547,6 +774,10 @@ export class MyDataPage implements OnInit, OnDestroy {
     const here = this.currentId();
     for (const p of this.passwords()) {
       if (p.parentId !== here) continue;
+      if (p.otp) {
+        out.push({ kind: 'otp', id: p.id, name: p.otp.title, note: '', size: 0, updatedAt: 0, ok: true, badge: 'OTP' });
+        continue;
+      }
       out.push({ kind: 'password', id: p.id, name: p.secret?.title ?? '', note: '', size: 0, updatedAt: 0, ok: p.secret !== null, badge: p.secret ? 'PWD' : '?' });
     }
     for (const k of this.keys()) {
@@ -656,17 +887,24 @@ export class MyDataPage implements OnInit, OnDestroy {
       this.arm(IDLE_MS);
       return;
     }
+    this.stopOtp();
+    this.otpForm.set(null);
     this.key.set(null);
     this.entries.set([]);
     this.passwords.set([]);
     this.keys.set([]);
     this.selected.set(null);
+    this.clearChecks();
+    this.moving.set(null);
+    this.bulkDelete.set(null);
     this.editor.set(null);
     this.pwEdit.set(null);
     this.keyForm.set(null);
     this.keyView.set(null);
     this.clearBackup();
     if (this.timer) clearTimeout(this.timer);
+    // The lock card is shown now. Move focus to its heading, so a keyboard user is not left on a control that is gone.
+    setTimeout(() => document.getElementById('mydata-lock-title')?.focus());
   }
 
   private clearBackup(): void {
@@ -693,6 +931,8 @@ export class MyDataPage implements OnInit, OnDestroy {
       this.passwords.set(await this.loadPasswords(key));
       this.keys.set(await this.loadKeys());
       this.selected.set(null);
+      this.stopOtp();
+      this.checked.set(new Set([...this.checked()].filter((k) => this.items().some((i) => keyOf(i) === k))));
       await this.loadTree();
     } catch (error) {
       this.message.set(messageFor(error));
@@ -710,9 +950,11 @@ export class MyDataPage implements OnInit, OnDestroy {
       for (const item of data.vaultEntries.items) {
         const parentId = item.parentId ?? null;
         try {
-          out.push({ id: item.id, parentId, secret: JSON.parse(await decryptText(key, item.iv, item.ct)) as Secret });
+          const value = JSON.parse(await decryptText(key, item.iv, item.ct)) as Secret | OtpSecret;
+          if ((value as OtpSecret).type === 'otp') out.push({ id: item.id, parentId, secret: null, otp: value as OtpSecret });
+          else out.push({ id: item.id, parentId, secret: value as Secret, otp: null });
         } catch {
-          out.push({ id: item.id, parentId, secret: null });
+          out.push({ id: item.id, parentId, secret: null, otp: null });
         }
       }
       if (offset + PAGE >= data.vaultEntries.total) break;
@@ -743,17 +985,106 @@ export class MyDataPage implements OnInit, OnDestroy {
 
   goTo(index: number): void {
     this.folder.update((f) => f.slice(0, index + 1));
+    this.clearChecks();
     void this.load();
   }
 
+  clearChecks(): void {
+    this.checked.set(new Set());
+    this.anchor.set(null);
+  }
+
+  /** Ticks or unticks one row. Shift takes the range from the last row ticked; plain click toggles one. */
+  applyCheck(item: Item, range: boolean): void {
+    const list = this.items();
+    const next = new Set(this.checked());
+    const k = keyOf(item);
+    const index = list.findIndex((i) => keyOf(i) === k);
+    const anchorIndex = list.findIndex((i) => keyOf(i) === this.anchor());
+    if (range && anchorIndex >= 0 && index >= 0) {
+      const turnOn = !next.has(k);
+      const [from, to] = anchorIndex < index ? [anchorIndex, index] : [index, anchorIndex];
+      for (let i = from; i <= to; i++) {
+        if (turnOn) next.add(keyOf(list[i]));
+        else next.delete(keyOf(list[i]));
+      }
+    } else {
+      if (next.has(k)) next.delete(k);
+      else next.add(k);
+      this.anchor.set(k);
+    }
+    this.checked.set(next);
+  }
+
+  toggleAll(): void {
+    if (this.allChecked()) this.clearChecks();
+    else this.checked.set(new Set(this.items().map(keyOf)));
+  }
+
+  isChecked(item: Item): boolean {
+    return this.checked().has(keyOf(item));
+  }
+
+  selectLabel(item: Item): string {
+    return t('mydata.selectItem', { name: item.ok ? item.name : t('mydata.unreadable') });
+  }
+
+  kindLabel(item: Item): string {
+    const names: Record<string, string> = {
+      DIR: 'mydata.kindFolder', PWD: 'mydata.kindPassword', SSH: 'mydata.kindSsh', TXT: 'mydata.kindText',
+      MD: 'mydata.kindMarkdown', FILE: 'mydata.kindFile', OTP: 'mydata.kindOtp',
+    };
+    return names[item.badge] ? t(names[item.badge]) : '';
+  }
+
+  /** Ticks in the list are for bulk work. Narrow screens also open the details sheet, which takes focus. */
   select(item: Item): void {
+    this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     this.selected.set(item);
+    this.stopOtp();
+    if (item.kind === 'otp') this.startOtp(item);
+    if (typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches) {
+      this.detailsSheet.set(true);
+      setTimeout(() => document.querySelector<HTMLElement>('.details.sheet .sheet-close')?.focus());
+    }
+  }
+
+  closeSheet(): void {
+    this.detailsSheet.set(false);
+    this.restoreFocus();
+  }
+
+  /** Puts focus back on the control that opened a dialog, once it has closed. */
+  private restoreFocus(): void {
+    const el = this.opener;
+    this.opener = null;
+    setTimeout(() => {
+      if (el?.isConnected) el.focus();
+    });
+  }
+
+  /** Focus on the first safe control when a dialog opens (its Cancel button). */
+  private focusCancel(id: string): void {
+    setTimeout(() => document.getElementById(id)?.focus());
+  }
+
+  rowCheck(item: Item, event: MouseEvent): void {
+    event.stopPropagation();
+    this.applyCheck(item, event.shiftKey);
+  }
+
+  /** Space on the row itself. Space on the checkbox is the checkbox's own click, so it is left alone. */
+  rowSpace(item: Item, event: Event): void {
+    if (event.target !== event.currentTarget || !(event instanceof KeyboardEvent)) return;
+    event.preventDefault();
+    this.applyCheck(item, event.shiftKey);
   }
 
   isSelected(item: Item): boolean {
     const s = this.selected();
     return s !== null && s.kind === item.kind && s.id === item.id;
   }
+
 
   toggleMenu(which: 'new' | 'more'): void {
     if (which === 'new') {
@@ -774,6 +1105,7 @@ export class MyDataPage implements OnInit, OnDestroy {
       case 'newTxt': this.newText('txt'); break;
       case 'newMd': this.newText('md'); break;
       case 'newPassword': this.newPassword(); break;
+      case 'newOtp': this.openOtpForm(); break;
       case 'generateKey': this.newKey('generate'); break;
       case 'importKey': this.newKey('import'); break;
       case 'openSelected': this.openSelected(); break;
@@ -807,12 +1139,12 @@ export class MyDataPage implements OnInit, OnDestroy {
 
   moveSelected(): void {
     const s = this.selected();
-    if (s) this.pickMove(s);
+    if (s) this.pickMove([s]);
   }
 
   copySelected(): void {
     const s = this.selected();
-    if (s) void this.copy(s);
+    if (s) void this.copyItems([s]);
   }
 
   deleteSelected(): void {
@@ -822,6 +1154,7 @@ export class MyDataPage implements OnInit, OnDestroy {
 
   /** Opens a folder from the tree: its breadcrumb is every folder from the top down to it. */
   openFolderNode(id: string): void {
+    this.clearChecks();
     const byId = new Map(this.tree().map((n) => [n.id, n]));
     const trail: { id: string; name: string }[] = [];
     let cursor: string | null = id;
@@ -862,6 +1195,7 @@ export class MyDataPage implements OnInit, OnDestroy {
   async openItem(item: Item): Promise<void> {
     if (!item.ok && item.kind !== 'ssh') return;
     if (item.kind === 'folder') {
+      this.clearChecks();
       this.folder.update((f) => [...f, { id: item.id, name: item.name }]);
       await this.load();
     } else if (item.kind === 'file') {
@@ -1014,9 +1348,56 @@ export class MyDataPage implements OnInit, OnDestroy {
   }
 
   rename(item: Item): void {
+    if (item.kind === 'otp') {
+      const otp = this.otpOf(item);
+      if (!otp) return;
+      this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      this.otpRename.set({ id: item.id, name: otp.title, error: '' });
+      setTimeout(() => document.getElementById('otp-rename-name')?.focus());
+      return;
+    }
     const e = this.entries().find((x) => x.id === item.id);
     if (e) this.renaming.set({ ...e });
     this.message.set('');
+  }
+
+  closeOtpRename(): void {
+    this.otpRename.set(null);
+    this.restoreFocus();
+  }
+
+  otpRenameField(value: string): void {
+    const r = this.otpRename();
+    if (r) this.otpRename.set({ ...r, name: value, error: '' });
+  }
+
+  /** Re-seals the authenticator item with the new name. The secret and settings are copied unchanged. */
+  async applyOtpRename(event: Event): Promise<void> {
+    event.preventDefault();
+    const r = this.otpRename();
+    const key = this.key();
+    if (!r || !key) return;
+    const name = r.name.trim();
+    if (name === '' || name.length > 200) {
+      this.otpRename.set({ ...r, error: t('mydata.nameRules') });
+      setTimeout(() => document.getElementById('otp-rename-name')?.focus());
+      return;
+    }
+    const row = this.passwords().find((x) => x.id === r.id);
+    if (!row?.otp) return;
+    this.busy.set(true);
+    try {
+      const sealed = await encryptText(key, JSON.stringify({ ...row.otp, title: name } satisfies OtpSecret));
+      await this.api.request(SAVE_VAULT_ENTRY, { id: r.id, iv: sealed.iv, ct: sealed.ct });
+      this.otpRename.set(null);
+      this.restoreFocus();
+      this.message.set(t('mydata.otp.renamed'));
+      await this.load();
+    } catch (error) {
+      this.otpRename.set({ ...r, error: messageFor(error) });
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   renameField(value: string): void {
@@ -1044,32 +1425,64 @@ export class MyDataPage implements OnInit, OnDestroy {
     }
   }
 
-  pickMove(item: Item): void {
-    this.moving.set(item);
-    this.destinations.set(this.destinationsFor(item));
+  /** Opens the move picker for these items. */
+  pickMove(list: Item[]): void {
+    this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    this.moving.set(list);
+    this.chosen.set(undefined);
+    this.destinations.set(this.destinationsFor(list));
+    this.focusCancel('pick-cancel');
   }
 
-  async moveHere(parentId: string | null): Promise<void> {
-    const item = this.moving();
-    if (!item) return;
-    const mutation = item.kind === 'password' ? MOVE_VAULT_ENTRY : item.kind === 'ssh' ? MOVE_SSH_KEY : MOVE_MY_DATA_ITEM;
+  bulkMove(): void {
+    this.pickMove(this.checkedItems());
+  }
+
+  /** Picks a destination; Move here commits it. */
+  chooseDestination(dest: Destination): void {
+    this.chosen.set(dest);
+  }
+
+  closeMove(): void {
+    this.moving.set(null);
+    this.chosen.set(undefined);
+    this.restoreFocus();
+  }
+
+  /** Moves each item to the chosen folder, then clears the ticks. A folder cannot go into itself (the server checks). */
+  async commitMove(): Promise<void> {
+    const list = this.moving();
+    const dest = this.chosen();
+    if (!list || dest === undefined) return;
+    this.busy.set(true);
     try {
-      await this.api.request(mutation, { id: item.id, parentId });
+      for (const item of list) {
+        const mutation = item.kind === 'password' || item.kind === 'otp' ? MOVE_VAULT_ENTRY : item.kind === 'ssh' ? MOVE_SSH_KEY : MOVE_MY_DATA_ITEM;
+        await this.api.request(mutation, { id: item.id, parentId: dest.id });
+      }
       this.moving.set(null);
+      this.chosen.set(undefined);
+      this.clearChecks();
+      this.restoreFocus();
       await this.load();
     } catch (error) {
       this.message.set(messageFor(error));
+    } finally {
+      this.busy.set(false);
     }
   }
 
-  /** Every folder with its path, except a moved folder and the folders inside it. Home is always first. */
-  private destinationsFor(item: Item): { id: string | null; label: string }[] {
+  /**
+   * Every folder with its path and depth, except a moved folder and the folders inside it. Home is always first.
+   * Items that are moved are folders only, so the picker never offers a folder inside itself.
+   */
+  private destinationsFor(list: Item[]): Destination[] {
+    const moved = new Set(list.filter((i) => i.kind === 'folder').map((i) => i.id));
     const byId = new Map(this.tree().map((n) => [n.id, n]));
     const under = (id: string): boolean => {
-      if (item.kind !== 'folder') return false;
       let cursor: string | null = id;
       for (let guard = 0; cursor !== null && guard < 1000; guard++) {
-        if (cursor === item.id) return true;
+        if (moved.has(cursor)) return true;
         cursor = byId.get(cursor)?.parentId ?? null;
       }
       return false;
@@ -1085,34 +1498,75 @@ export class MyDataPage implements OnInit, OnDestroy {
       }
       return names.join(' › ');
     };
-    const out: { id: string | null; label: string }[] = [{ id: null, label: t('mydata.home') }];
+    const out: Destination[] = [{ id: null, label: t('mydata.home'), depth: 0 }];
     for (const node of this.tree()) {
-      if (!under(node.id)) out.push({ id: node.id, label: path(node.id) });
+      if (!under(node.id)) out.push({ id: node.id, label: path(node.id), depth: node.depth });
     }
     return out;
   }
 
-  /** Copies an item into the folder it is in, named "(copy)". A folder copies everything inside it. */
-  async copy(item: Item): Promise<void> {
-    const key = this.key();
-    if (!key) return;
+  pickerTitle(count: number): string {
+    return count === 1 ? t('mydata.pickerTitleOne') : t('mydata.pickerTitleMany', { count });
+  }
+
+  /** The folder being shown, for the picker's current-location marker. */
+  isCurrentFolder(dest: Destination): boolean {
+    return dest.id === this.currentId();
+  }
+
+  bulkDownload(): void {
+    if (this.downloadReasons().length > 0) return;
+    const files = this.checkedItems().filter((i) => i.kind === 'file' && i.ok);
+    void (async () => {
+      for (const f of files) await this.download(f);
+      this.clearChecks();
+    })();
+  }
+
+  bulkCopy(): void {
+    if (this.copyReasons().length > 0) return;
+    void this.copyItems(this.checkedItems());
+  }
+
+  openBulkDelete(): void {
+    this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    this.bulkDelete.set(this.checkedItems());
+    this.focusCancel('del-cancel');
+  }
+
+  closeBulkDelete(): void {
+    this.bulkDelete.set(null);
+    this.restoreFocus();
+  }
+
+  /**
+   * Deletes the ticked items. An item inside another ticked folder goes with that folder, so it is not deleted
+   * again: the server would report it missing.
+   */
+  async confirmBulkDelete(): Promise<void> {
+    const list = this.bulkDelete();
+    if (!list) return;
+    const folders = new Set(list.filter((i) => i.kind === 'folder').map((i) => i.id));
+    const byId = new Map(this.tree().map((n) => [n.id, n]));
+    const inside = (item: Item): boolean => {
+      let cursor = this.parentOf(item);
+      for (let guard = 0; cursor !== null && guard < 1000; guard++) {
+        if (folders.has(cursor)) return true;
+        cursor = byId.get(cursor)?.parentId ?? null;
+      }
+      return false;
+    };
     this.busy.set(true);
     try {
-      const parent = this.parentOf(item);
-      const named = (name: string, max: number): string => `${name} (copy)`.slice(0, max);
-      if (item.kind === 'folder' || item.kind === 'file') {
-        const e = this.entries().find((x) => x.id === item.id);
-        if (!e) return;
-        if (e.kind === 'folder') await this.copyFolder(key, e, parent, named(e.name, 200), { left: COPY_MAX });
-        else await this.copyFile(key, e, parent, named(e.name, 200));
-      } else if (item.kind === 'password') {
-        const p = this.passwords().find((x) => x.id === item.id);
-        if (p?.secret) await this.storePassword(key, { ...p.secret, title: named(p.secret.title, 200) }, parent);
-      } else {
-        const k = this.keys().find((x) => x.id === item.id);
-        if (k) await this.copyKey(key, k, parent, named(k.name, 120));
+      for (const item of list) {
+        if (inside(item)) continue;
+        if (item.kind === 'password' || item.kind === 'otp') await this.api.request(DELETE_VAULT_ENTRY, { id: item.id });
+        else if (item.kind === 'ssh') await this.api.request(DELETE_SSH_KEY, { id: item.id });
+        else await this.api.request(DELETE_MY_DATA_ITEM, { id: item.id });
       }
-      this.message.set('');
+      this.bulkDelete.set(null);
+      this.clearChecks();
+      this.restoreFocus();
       await this.load();
     } catch (error) {
       this.message.set(messageFor(error));
@@ -1121,8 +1575,51 @@ export class MyDataPage implements OnInit, OnDestroy {
     }
   }
 
+  deleteTitle(count: number): string {
+    return count === 1 ? t('mydata.deleteTitleOne') : t('mydata.deleteTitleMany', { count });
+  }
+  /** Copies each item into the folder it is in, named "(copy)". A folder copies everything inside it. */
+  async copyItems(list: Item[]): Promise<void> {
+    const key = this.key();
+    if (!key || list.length === 0) return;
+    this.busy.set(true);
+    this.progress.set(list.length === 1 ? t('mydata.copyingOne') : t('mydata.copyingMany', { count: list.length }));
+    try {
+      for (const item of list) await this.copyOne(key, item);
+      this.message.set('');
+      this.clearChecks();
+      await this.load();
+    } catch (error) {
+      this.message.set(messageFor(error));
+      await this.load();
+    } finally {
+      this.busy.set(false);
+      this.progress.set('');
+    }
+  }
+
+  private async copyOne(key: CryptoKey, item: Item): Promise<void> {
+    const parent = this.parentOf(item);
+    const named = (name: string, max: number): string => `${name} (copy)`.slice(0, max);
+    if (item.kind === 'folder' || item.kind === 'file') {
+      const e = this.entries().find((x) => x.id === item.id);
+      if (!e) return;
+      if (e.kind === 'folder') await this.copyFolder(key, e, parent, named(e.name, 200), { left: COPY_MAX });
+      else await this.copyFile(key, e, parent, named(e.name, 200));
+    } else if (item.kind === 'password') {
+      const p = this.passwords().find((x) => x.id === item.id);
+      if (p?.secret) await this.storePassword(key, { ...p.secret, title: named(p.secret.title, 200) }, parent);
+    } else if (item.kind === 'otp') {
+      const p = this.passwords().find((x) => x.id === item.id);
+      if (p?.otp) await this.storePassword(key, { ...p.otp, title: named(p.otp.title, 200) }, parent);
+    } else {
+      const k = this.keys().find((x) => x.id === item.id);
+      if (k) await this.copyKey(key, k, parent, named(k.name, 120));
+    }
+  }
+
   private parentOf(item: Item): string | null {
-    if (item.kind === 'password') return this.passwords().find((x) => x.id === item.id)?.parentId ?? null;
+    if (item.kind === 'password' || item.kind === 'otp') return this.passwords().find((x) => x.id === item.id)?.parentId ?? null;
     if (item.kind === 'ssh') return this.keys().find((x) => x.id === item.id)?.parentId ?? null;
     return this.entries().find((x) => x.id === item.id)?.parentId ?? null;
   }
@@ -1150,9 +1647,10 @@ export class MyDataPage implements OnInit, OnDestroy {
       else await this.copyFile(key, e, newId, e.name);
     }
     for (const p of this.passwords()) {
-      if (p.parentId !== source.id || p.secret === null) continue;
+      const value = p.otp ?? p.secret;
+      if (p.parentId !== source.id || value === null) continue;
       if (--budget.left < 0) throw new Error(t('mydata.copyTooMany'));
-      await this.storePassword(key, p.secret, newId);
+      await this.storePassword(key, value, newId);
     }
     for (const k of this.keys()) {
       if (k.parentId !== source.id) continue;
@@ -1161,8 +1659,9 @@ export class MyDataPage implements OnInit, OnDestroy {
     }
   }
 
-  private async storePassword(key: CryptoKey, secret: Secret, parent: string | null): Promise<void> {
-    const sealed = await encryptText(key, JSON.stringify(secret));
+  /** Seals a password or an authenticator item as one vault entry. */
+  private async storePassword(key: CryptoKey, value: Secret | OtpSecret, parent: string | null): Promise<void> {
+    const sealed = await encryptText(key, JSON.stringify(value));
     await this.api.request(SAVE_VAULT_ENTRY, { parentId: parent, iv: sealed.iv, ct: sealed.ct });
   }
 
@@ -1170,6 +1669,201 @@ export class MyDataPage implements OnInit, OnDestroy {
     const sealed = k.sealed ?? (JSON.parse(await decryptText(key, k.iv, k.ct)) as SshSealed);
     const again = await encryptText(key, JSON.stringify(sealed satisfies SshSealed));
     await this.api.request(SAVE_SSH_KEY, { parentId: parent, name, publicKey: k.publicKey, iv: again.iv, ct: again.ct });
+  }
+
+  // ---- Authenticator codes -----------------------------------------------
+
+  /** Computes the code for the open item, and keeps the countdown. Codes change only when the window changes. */
+  private startOtp(item: Item): void {
+    const row = this.passwords().find((x) => x.id === item.id);
+    if (!row?.otp) return;
+    const otp = row.otp;
+    this.otpSettings = { algorithm: otp.algorithm, digits: otp.digits, period: otp.period };
+    this.otpSecretValue = otp.secret;
+    this.otpCounter = -1;
+    const tick = (): void => {
+      const settings = this.otpSettings;
+      if (!settings) return;
+      const now = Date.now();
+      const counter = Math.floor(now / 1000 / settings.period);
+      if (counter !== this.otpCounter) {
+        this.otpCounter = counter;
+        void codeAt(this.otpSecretValue, settings, now).then((code) => {
+          if (counter === this.otpCounter) this.otpCode.set(code);
+        });
+      }
+      const left = secondsLeft(settings, now);
+      if (left !== this.otpSeconds()) this.otpSeconds.set(left);
+    };
+    tick();
+    this.otpTimer = setInterval(tick, 250);
+  }
+
+  /** Stops the countdown and forgets the code, the seed and any reveal. Used on leaving an item, and on lock. */
+  private stopOtp(): void {
+    if (this.otpTimer) clearInterval(this.otpTimer);
+    if (this.otpRevealTimer) clearTimeout(this.otpRevealTimer);
+    this.otpTimer = null;
+    this.otpRevealTimer = null;
+    this.otpSettings = null;
+    this.otpSecretValue = '';
+    this.otpCounter = -1;
+    this.otpCode.set('');
+    this.otpSeconds.set(0);
+    this.otpRevealed.set(false);
+    this.otpAnnounce.set('');
+    this.otpSetup.set(null);
+  }
+
+  otpOf(item: Item | null): OtpSecret | null {
+    if (!item || item.kind !== 'otp') return null;
+    return this.passwords().find((x) => x.id === item.id)?.otp ?? null;
+  }
+
+  /** Shown only when the item is not the usual 30 seconds and six digits. */
+  otpSettingsText(otp: OtpSecret): string | null {
+    if (otp.period === 30 && otp.digits === 6) return null;
+    return t('mydata.otp.settings', { digits: otp.digits, n: otp.period });
+  }
+
+  copyNote(): string {
+    return t('mydata.otp.copyNote', { seconds: this.otpSettings?.period ?? 30 });
+  }
+
+  /** Shown dots until revealed. A reveal ends after two minutes, or when the item is left or the vault locks. */
+  toggleOtpReveal(): void {
+    const on = !this.otpRevealed();
+    this.otpRevealed.set(on);
+    if (this.otpRevealTimer) clearTimeout(this.otpRevealTimer);
+    this.otpRevealTimer = on ? setTimeout(() => this.otpRevealed.set(false), 2 * 60 * 1000) : null;
+  }
+
+  /** Puts the six or eight digits on the clipboard, then tries to clear them after 30 seconds. */
+  async copyOtp(): Promise<void> {
+    const code = this.otpCode();
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      this.otpAnnounce.set(t(code.length === 8 ? 'mydata.otp.copied8' : 'mydata.otp.copied6'));
+      setTimeout(async () => {
+        try {
+          if ((await navigator.clipboard.readText()) === code) await navigator.clipboard.writeText('');
+        } catch {
+          // The browser does not allow the clipboard to be read or cleared. Nothing more to do.
+        }
+      }, 30_000);
+    } catch {
+      this.otpAnnounce.set(t('vault.copyFailed'));
+    }
+  }
+
+  readOtpTime(): void {
+    const left = this.otpSeconds();
+    this.otpAnnounce.set(left === 1 ? t('mydata.otp.secondLeft') : t('mydata.otp.secondsLeft', { n: left }));
+  }
+
+  openSetupKey(): void {
+    const otp = this.otpOf(this.selected());
+    if (!otp) return;
+    this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    this.otpSetup.set({ secret: otp.secret });
+    this.focusCancel('setup-cancel');
+  }
+
+  closeSetupKey(): void {
+    this.otpSetup.set(null);
+    this.restoreFocus();
+  }
+
+  openOtpForm(): void {
+    // Focus goes back to the New button, which stays in place.
+    this.opener = document.querySelector<HTMLElement>('.menu-wrap > button');
+    this.otpForm.set({ paste: '', name: '', issuer: '', error: '', invalid: false });
+    this.message.set('');
+    setTimeout(() => document.getElementById('otp-paste')?.focus());
+  }
+
+  closeOtpForm(): void {
+    this.otpForm.set(null);
+    this.restoreFocus();
+  }
+
+  otpField(field: 'paste' | 'name' | 'issuer', value: string): void {
+    const f = this.otpForm();
+    if (!f) return;
+    const next: OtpForm = { ...f, [field]: value };
+    if (field === 'paste') {
+      // A pasted link fills the name and issuer, when they are still empty. Validation waits for Save.
+      const reads = readSetups(value);
+      const read = reads.length === 1 ? reads[0] : null;
+      if (read?.ok) {
+        if (next.name === '') next.name = defaultTitle(read.issuer, read.account);
+        if (next.issuer === '') next.issuer = read.issuer;
+      }
+    }
+    this.otpForm.set(next);
+  }
+
+  /**
+   * Validates on submit only. The secret is never echoed back in a message. One setup is saved with the name and issuer
+   * typed; a Google export can hold several codes, and each one is saved under its own name.
+   */
+  async saveOtp(event: Event): Promise<void> {
+    event.preventDefault();
+    const f = this.otpForm();
+    const key = this.key();
+    if (!f || !key) return;
+    const reads = readSetups(f.paste);
+    const bad = reads.find((r) => !r.ok);
+    if (bad && !bad.ok) {
+      this.otpForm.set({ ...f, invalid: true, error: t(`mydata.otp.${bad.key}`, { p: bad.p ?? 0, n: bad.n ?? 0, a: bad.a ?? '' }) });
+      setTimeout(() => document.getElementById('otp-paste')?.focus());
+      return;
+    }
+    const setups = reads.filter((r): r is Extract<SetupRead, { ok: true }> => r.ok);
+    const single = setups.length === 1;
+    const values: OtpSecret[] = setups.map((read) => {
+      const issuer = single ? (f.issuer.trim() || read.issuer).slice(0, 200) : read.issuer;
+      return {
+        type: 'otp',
+        title: (single && f.name.trim() ? f.name.trim() : defaultTitle(issuer, read.account)).slice(0, 200),
+        issuer,
+        account: read.account,
+        secret: read.secret,
+        algorithm: read.algorithm,
+        digits: read.digits,
+        period: read.period,
+      };
+    });
+    this.busy.set(true);
+    try {
+      for (const value of values) await this.storePassword(key, value, this.currentParent());
+      this.otpForm.set(null);
+      this.restoreFocus();
+      this.message.set(values.length === 1 ? t('mydata.otp.saved') : t('mydata.otp.savedMany', { n: values.length }));
+      await this.load();
+    } catch (error) {
+      this.message.set(messageFor(error));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  /** Export every authenticator item in Google's format. It holds the secrets, so it is shown once, in a dialog. */
+  openExport(): void {
+    const entries = this.passwords().filter((p) => p.otp !== null).map((p) => p.otp as OtpSecret);
+    if (entries.length === 0) {
+      this.message.set(t('mydata.otp.noneToExport'));
+      return;
+    }
+    this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    this.otpExport.set({ link: encodeMigration(entries), count: entries.length });
+    this.focusCancel('export-cancel');
+  }
+
+  closeExport(): void {
+    this.otpExport.set(null);
+    this.restoreFocus();
   }
 
   // ---- Passwords ---------------------------------------------------------
@@ -1396,7 +2090,7 @@ export class MyDataPage implements OnInit, OnDestroy {
       : item.ok ? t('mydata.confirmDelete', { name: item.name }) : t('mydata.confirmDeleteUnreadable');
     if (!confirm(question)) return;
     try {
-      if (item.kind === 'password') await this.api.request(DELETE_VAULT_ENTRY, { id: item.id });
+      if (item.kind === 'password' || item.kind === 'otp') await this.api.request(DELETE_VAULT_ENTRY, { id: item.id });
       else if (item.kind === 'ssh') await this.api.request(DELETE_SSH_KEY, { id: item.id });
       else await this.api.request(DELETE_MY_DATA_ITEM, { id: item.id });
       this.keyView.set(null);
