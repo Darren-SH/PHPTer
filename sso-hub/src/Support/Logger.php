@@ -19,8 +19,8 @@ use RuntimeException;
 final class Logger
 {
     public const LEVELS = ['debug' => 0, 'info' => 1, 'warning' => 2, 'error' => 3];
-    /** LOG_SINK values. One name per sink: no aliases. */
-    public const SINKS = ['syslog', 'file', 'error_log'];
+    /** LOG_SINK values. error_log is not a sink: it is only the fallback when a sink fails. */
+    public const SINKS = ['syslog', 'file'];
     private const MAX_MSG = 500;
     private const SYSLOG_PRIORITY = [
         'debug' => LOG_DEBUG,
@@ -42,7 +42,7 @@ final class Logger
             throw new InvalidArgumentException('LOG_LEVEL must be debug, info, warning or error');
         }
         if (!in_array($sink, self::SINKS, true)) {
-            throw new InvalidArgumentException('LOG_SINK must be syslog, file or error_log');
+            throw new InvalidArgumentException('LOG_SINK must be syslog or file');
         }
         if (!preg_match('/\A[A-Za-z0-9._-]{1,48}\z/', $ident)) {
             throw new InvalidArgumentException('LOG_IDENT may only contain letters, digits, ., _ and -');
@@ -103,8 +103,7 @@ final class Logger
         try {
             match ($this->sink) {
                 'syslog' => $this->toSyslog($level, $line),
-                'file' => $this->toFile($line),
-                default => $this->toErrorLog($line),
+                default => $this->toFile($line),
             };
         } catch (RuntimeException) {
             $this->toErrorLog($line);
