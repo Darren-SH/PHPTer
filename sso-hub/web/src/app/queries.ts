@@ -117,5 +117,5 @@ export const MOVE_MY_DATA_ITEM = `mutation($id: ID!, $parentId: ID) { moveMyData
 export const DELETE_MY_DATA_ITEM = `mutation($id: ID!) { deleteMyDataItem(id: $id) }`;
 
 export const LOG_APPS = `query { logApps { name errorsLast24h errorsTotal latestAt } }`;
-export const LOG_ENTRIES = `query($app: String!, $limit: Int, $before: Float, $beforeId: ID) { logEntries(app: $app, limit: $limit, before: $before, beforeId: $beforeId) { id time level app requestId op exc msg location } }`;
+export const LOG_ENTRIES = `query($app: String!, $limit: Int, $before: Float, $beforeId: ID) { logEntries(app: $app, limit: $limit, before: $before, beforeId: $beforeId) { id time firstTime count level app requestId op exc msg location } }`;
 export const CLEAR_LOG_ENTRIES = `mutation($app: String, $until: Float) { clearLogEntries(app: $app, until: $until) }`;

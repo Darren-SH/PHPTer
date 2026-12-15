@@ -5,15 +5,16 @@ declare(strict_types=1);
 namespace PHPTer\SsoHub\Support;
 
 use PDO;
+use PDOException;
 
 /**
- * A copy of unhandled hub errors in the database, so the admin log browser needs no access to the system journal or
- * log files. Only fixed text, the exception class and the location are stored; never bodies, passwords, tokens or cookies.
+ * A copy of unhandled hub errors in the database, for the admin log browser. Repeats of the same error (same app,
+ * exception, location and message) are one row with a count and the last time seen, so a loop cannot grow the table.
+ * Every field goes through the same cleaning as the log lines. Never bodies, passwords, tokens or cookies.
  */
 final class LogStore
 {
     public const MAX_LIMIT = 200;
-    private const DAY_MS = 86400000;
 
     public function __construct(private readonly PDO $pdo, private readonly Clock $clock)
     {
@@ -22,16 +23,31 @@ final class LogStore
     public function add(string $app, string $req, string $op, string $exc, string $at, string $msg): void
     {
         $now = $this->clock->nowMs();
-        $stmt = $this->pdo->prepare(
-            'INSERT INTO log_events (id, t, level, app, req, op, exc, msg, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        );
-        $stmt->execute([Uuid7::generate($now), $now, 'error', self::clip($app, 64), self::clip($req, 64), self::clip($op, 120), self::clip($exc, 200), self::clip($msg, 500), self::clip($at, 200)]);
+        $app = Logger::clean($app, 64);
+        $req = Logger::clean($req, 64);
+        $op = Logger::clean($op, 80);
+        $exc = Logger::clean($exc, 200);
+        $at = Logger::clean($at, 200);
+        $msg = Logger::clean($msg, 500);
+        $key = hash('sha256', implode("\x1f", [$app, $exc, $at, $msg]));
+
+        $bump = $this->pdo->prepare('UPDATE log_events SET count = count + 1, last_t = ?, req = ? WHERE dedupe_key = ?');
+        $bump->execute([$now, $req, $key]);
+        if ($bump->rowCount() > 0) {
+            return;
+        }
+        try {
+            $insert = $this->pdo->prepare(
+                'INSERT INTO log_events (id, t, last_t, level, app, req, op, exc, msg, at, count, dedupe_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)'
+            );
+            $insert->execute([Uuid7::generate($now), $now, $now, 'error', $app, $req, $op, $exc, $msg, $at, $key]);
+        } catch (PDOException) {
+            // Another request stored the same error first: count it there instead.
+            $bump->execute([$now, $req, $key]);
+        }
     }
 
-    /**
-     * Removes stored errors for one app, or for every app when $app is null. With $until, only errors at or before that
-     * time are removed, so an admin never deletes errors they have not seen. Nothing is removed on its own.
-     */
+    /** Removes stored errors for one app, or for every app when $app is null. With $until, only errors last seen at or before that time are removed. */
     public function clear(?string $app, ?float $until = null): int
     {
         $sql = 'DELETE FROM log_events WHERE 1 = 1';
@@ -41,7 +57,7 @@ final class LogStore
             $params[] = $app;
         }
         if ($until !== null) {
-            $sql .= ' AND t <= ?';
+            $sql .= ' AND last_t <= ?';
             $params[] = (int) $until;
         }
         $stmt = $this->pdo->prepare($sql);
@@ -51,15 +67,19 @@ final class LogStore
     }
 
     /**
-     * The apps that have errors, most recent first, with the count in the last 24 hours.
+     * The apps that have errors, most recent first. errorsLast24h and errorsTotal count occurrences: errorsLast24h
+     * sums the groups last seen in the last 24 hours.
      *
      * @return list<array{name: string, errorsLast24h: int, errorsTotal: int, latestAt: float}>
      */
     public function apps(): array
     {
-        $since = $this->clock->nowMs() - self::DAY_MS;
+        $since = $this->clock->nowMs() - 86400000;
         $stmt = $this->pdo->prepare(
-            'SELECT app, SUM(CASE WHEN t >= ? THEN 1 ELSE 0 END) AS day_count, COUNT(*) AS total, MAX(t) AS latest
+            'SELECT app,
+                    SUM(CASE WHEN last_t >= ? THEN count ELSE 0 END) AS day_count,
+                    SUM(count) AS total,
+                    MAX(last_t) AS latest
              FROM log_events GROUP BY app ORDER BY latest DESC'
         );
         $stmt->execute([$since]);
@@ -76,7 +96,7 @@ final class LogStore
     public function entries(?string $app, int $limit, ?float $before, ?string $beforeId = null): array
     {
         $limit = max(1, min(self::MAX_LIMIT, $limit));
-        $sql = 'SELECT id, t, level, app, req, op, exc, msg, at FROM log_events WHERE 1 = 1';
+        $sql = 'SELECT id, t, last_t, count, level, app, req, op, exc, msg, at FROM log_events WHERE 1 = 1';
         $params = [];
         if ($app !== null) {
             $sql .= ' AND app = ?';
@@ -86,20 +106,22 @@ final class LogStore
             // Rows that share the cursor's millisecond are kept by the id tie-break, so none are skipped.
             $time = (int) $before;
             if ($beforeId !== null) {
-                $sql .= ' AND (t < ? OR (t = ? AND id < ?))';
+                $sql .= ' AND (last_t < ? OR (last_t = ? AND id < ?))';
                 array_push($params, $time, $time, $beforeId);
             } else {
-                $sql .= ' AND t < ?';
+                $sql .= ' AND last_t < ?';
                 $params[] = $time;
             }
         }
-        $sql .= ' ORDER BY t DESC, id DESC LIMIT ' . $limit;
+        $sql .= ' ORDER BY last_t DESC, id DESC LIMIT ' . $limit;
         $stmt = $this->pdo->prepare($sql);
         $stmt->execute($params);
 
         return array_map(static fn (array $row): array => [
             'id' => (string) $row['id'],
-            'time' => (float) $row['t'],
+            'time' => (float) $row['last_t'],
+            'firstTime' => (float) $row['t'],
+            'count' => (int) $row['count'],
             'level' => (string) $row['level'],
             'app' => (string) $row['app'],
             'requestId' => $row['req'] === null ? null : (string) $row['req'],
@@ -108,10 +130,5 @@ final class LogStore
             'msg' => (string) $row['msg'],
             'location' => $row['at'] === null ? null : (string) $row['at'],
         ], $stmt->fetchAll());
-    }
-
-    private static function clip(string $text, int $max): string
-    {
-        return mb_strlen($text) > $max ? mb_substr($text, 0, $max) : $text;
     }
 }

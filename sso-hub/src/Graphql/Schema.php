@@ -239,6 +239,8 @@ final class Schema
             'fields' => [
                 'id' => Type::nonNull(Type::id()),
                 'time' => Type::nonNull(Type::float()),
+                'firstTime' => Type::nonNull(Type::float()),
+                'count' => Type::nonNull(Type::int()),
                 'level' => Type::nonNull(Type::string()),
                 'app' => Type::nonNull(Type::string()),
                 'requestId' => Type::string(),
