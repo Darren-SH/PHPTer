@@ -13,6 +13,7 @@ import { TranslatePipe } from './i18n';
       <a routerLink="/admin/backup" routerLinkActive="current" ariaCurrentWhenActive="page">{{ 'admin.backup' | t }}</a>
       <a routerLink="/admin/restore" routerLinkActive="current" ariaCurrentWhenActive="page">{{ 'admin.restore' | t }}</a>
       <a routerLink="/admin/keys" routerLinkActive="current" ariaCurrentWhenActive="page">{{ 'admin.keys' | t }}</a>
+      <a routerLink="/admin/logs" routerLinkActive="current" ariaCurrentWhenActive="page">{{ 'admin.tabLogs' | t }}</a>
     </nav>
   `,
   styles: [`
@@ -20,6 +21,7 @@ import { TranslatePipe } from './i18n';
     .tabs a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 0.75rem; color: var(--mute); text-decoration: none; border-bottom: 3px solid transparent; margin-bottom: -1px; }
     .tabs a:hover { color: var(--ink); }
     .tabs a.current { color: var(--ink); font-weight: 600; border-bottom-color: var(--accent); }
+    @media (max-width: 767px) { .tabs { flex-wrap: nowrap; overflow-x: auto; } .tabs a { flex: none; } }
   `],
 })
 export class AdminNav {}

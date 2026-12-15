@@ -28,8 +28,8 @@ final class Config
         public readonly string $cookieName = 'phpter_sid',
         public readonly bool $introspection = false,
         public readonly string $logLevel = 'info',
-        public readonly string $logSink = 'syslog',
-        public readonly ?string $logPath = null,
+        public readonly string $logSink = 'file',
+        public readonly string $logPath = __DIR__ . '/../var/log/hub.log',
         public readonly string $logIdent = 'phpter-hub',
     ) {
         if (!preg_match('#\Ahttps?://[^/?\#]+(/[^?\#]*[^/?\#])?\z#', $hubOrigin)) {
@@ -103,7 +103,7 @@ final class Config
             cookieName: self::env('COOKIE_NAME', 'phpter_sid'),
             introspection: self::env('GRAPHQL_INTROSPECTION', '0') === '1',
             logLevel: self::env('LOG_LEVEL', 'info'),
-            logSink: self::env('LOG_SINK', 'syslog'),
+            logSink: self::env('LOG_SINK', 'file'),
             logPath: self::raw('LOG_PATH') ?: dirname(__DIR__) . '/var/log/hub.log',
             logIdent: self::env('LOG_IDENT', 'phpter-hub'),
         );

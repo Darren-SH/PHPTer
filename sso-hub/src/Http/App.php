@@ -28,6 +28,7 @@ use PHPTer\SsoHub\Graphql\RequestContext;
 use PHPTer\SsoHub\Graphql\Schema;
 use PHPTer\SsoHub\Support\Clock;
 use PHPTer\SsoHub\Support\Lang;
+use PHPTer\SsoHub\Support\LogStore;
 use PHPTer\SsoHub\Support\Logger;
 use PHPTer\SsoHub\Support\Uuid7;
 use PDO;
@@ -52,15 +53,17 @@ final class App
      * the request id in each error's extensions. The log line carries only the exception class and where it happened,
      * never its message, which may hold user data.
      */
-    public static function errorsHandler(Logger $logger, string $requestId, string $operation, string $projectRoot): callable
+    public static function errorsHandler(Logger $logger, LogStore $store, string $requestId, string $operation, string $projectRoot): callable
     {
-        return static function (array $errors, callable $formatter) use ($logger, $requestId, $operation, $projectRoot): array {
-            return array_map(static function (Error $error) use ($formatter, $logger, $requestId, $operation, $projectRoot): array {
+        return static function (array $errors, callable $formatter) use ($logger, $store, $requestId, $operation, $projectRoot): array {
+            return array_map(static function (Error $error) use ($formatter, $logger, $store, $requestId, $operation, $projectRoot): array {
                 $formatted = $formatter($error);
                 if (!$error->isClientSafe()) {
                     $original = $error->getPrevious() ?? $error;
                     $at = str_replace($projectRoot, '', $original->getFile()) . ':' . $original->getLine();
-                    $logger->error($operation, 'unhandled error', $requestId, get_class($original), $at);
+                    $exc = get_class($original);
+                    $logger->error($operation, 'unhandled error', $requestId, $exc, $at);
+                    $store->add($logger->app(), $requestId, $operation, $exc, $at, 'unhandled error');
                 }
                 $formatted['extensions'] = ($formatted['extensions'] ?? []) + ['requestId' => $requestId];
 
@@ -126,9 +129,10 @@ final class App
         $app->addErrorMiddleware(false, false, false);
 
         $logger = new Logger($config->logLevel, $config->logSink, $config->logIdent, $config->logPath, $clock);
+        $store = new LogStore($pdo, $clock);
         $projectRoot = dirname(__DIR__, 2) . '/';
 
-        $app->post('/graphql', function (Request $request) use ($config, $schema, $siteAuth, $cookieName, $maxAge, $expectCookie, $expectMaxAge, $logger, $projectRoot) {
+        $app->post('/graphql', function (Request $request) use ($config, $schema, $siteAuth, $cookieName, $maxAge, $expectCookie, $expectMaxAge, $logger, $store, $projectRoot) {
             $origin = $request->getHeaderLine('Origin');
             if ($origin !== '' && $origin !== $config->origin()) {
                 return self::json(new Psr7Response(), ['error' => 'forbidden origin'], 403);
@@ -159,7 +163,7 @@ final class App
             $operationName = is_string($body['operationName'] ?? null) ? $body['operationName'] : null;
             $ctx->requestId = Uuid7::generate();
             $result = GraphQL::executeQuery($schema, $body['query'], null, $ctx, $variables, $operationName)
-                ->setErrorsHandler(self::errorsHandler($logger, $ctx->requestId, $operationName ?? 'anonymous', $projectRoot))
+                ->setErrorsHandler(self::errorsHandler($logger, $store, $ctx->requestId, $operationName ?? 'anonymous', $projectRoot))
                 ->toArray();
 
             $response = self::json(new Psr7Response(), $result, 200)->withHeader('Cache-Control', 'no-store');

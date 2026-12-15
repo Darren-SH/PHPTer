@@ -8,22 +8,25 @@ use GraphQL\Error\Error;
 use PHPTer\SsoHub\Http\App;
 use PHPTer\SsoHub\Support\AppError;
 use PHPTer\SsoHub\Support\FixedClock;
+use PHPTer\SsoHub\Support\LogStore;
 use PHPTer\SsoHub\Support\Logger;
-use PHPUnit\Framework\TestCase;
+use PHPTer\SsoHub\Tests\Support\DbTestCase;
 use RuntimeException;
 
-final class HttpErrorLoggingTest extends TestCase
+final class HttpErrorLoggingTest extends DbTestCase
 {
     /** Inside the project (var/ is ignored by git), never /tmp. */
     private string $dir;
 
     protected function setUp(): void
     {
+        parent::setUp();
         $this->dir = dirname(__DIR__) . '/var/log-test/' . bin2hex(random_bytes(6));
     }
 
     protected function tearDown(): void
     {
+        parent::tearDown();
         foreach (glob($this->dir . '/*') ?: [] as $file) {
             unlink($file);
         }
@@ -39,7 +42,7 @@ final class HttpErrorLoggingTest extends TestCase
     private function run_(Error $error): array
     {
         $logger = new Logger('info', 'file', 'phpter-hub', $this->dir . '/hub.log', new FixedClock(1_797_379_200_000));
-        $handler = App::errorsHandler($logger, '0190a000-0000-7000-8000-000000000001', 'saveVaultEntry', dirname(__DIR__) . '/');
+        $handler = App::errorsHandler($logger, new LogStore($this->pdo, new FixedClock(1_797_379_200_000)), '0190a000-0000-7000-8000-000000000001', 'saveVaultEntry', dirname(__DIR__) . '/');
         $formatter = static fn (Error $e): array => ['message' => $e->isClientSafe() ? $e->getMessage() : 'Internal server error'];
 
         return $handler([$error], $formatter);
