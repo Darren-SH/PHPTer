@@ -21,7 +21,7 @@ import {
   deriveMyDataBackupKey, gatherBackup, openBackup as readBackupParts, readBackup, sealBackup,
 } from './mydata-backup';
 import { TranslatePipe, t } from './i18n';
-import { codeAt, groupDigits, readSetup, secondsLeft, OtpSettings } from './totp';
+import { codeAt, encodeMigration, groupDigits, readSetup, readSetups, secondsLeft, SetupRead, OtpSettings } from './totp';
 
 type Cipher = { iv: string; ct: string };
 /** A file's name, note, size and type are sealed together. */
@@ -127,6 +127,7 @@ const dec = new TextDecoder();
                 @if (perItem(); as s) {
                   <button type="button" role="menuitem" (click)="menuAction('details')">{{ 'mydata.details' | t }}</button>
                 }
+                <button type="button" role="menuitem" (click)="openExport()">{{ 'mydata.otp.exportButton' | t }}</button>
                 <button type="button" role="menuitem" (click)="menuAction('backupBackup')">{{ 'mydata.backupButton' | t }}</button>
                 <button type="button" role="menuitem" (click)="menuAction('backupRestore')">{{ 'mydata.restoreButton' | t }}</button>
                 <button type="button" role="menuitem" (click)="menuAction('lock')">{{ 'mydata.lock' | t }}</button>
@@ -143,6 +144,7 @@ const dec = new TextDecoder();
               <button type="button" class="danger hide-phone" (click)="deleteSelected()">{{ 'mydata.delete' | t }}</button>
             }
             <span class="spacer"></span>
+            <button type="button" class="hide-phone" (click)="openExport()">{{ 'mydata.otp.exportButton' | t }}</button>
             <button type="button" class="hide-phone" (click)="openBackupDialog('backup')">{{ 'mydata.backupButton' | t }}</button>
             <button type="button" class="hide-phone" (click)="openBackupDialog('restore')">{{ 'mydata.restoreButton' | t }}</button>
             <button type="button" (click)="lock()">{{ 'mydata.lock' | t }}</button>
@@ -491,6 +493,18 @@ const dec = new TextDecoder();
         </div>
       }
 
+      @if (otpExport(); as ex) {
+        <div class="backdrop">
+          <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="export-title" aria-describedby="export-text" (click)="$event.stopPropagation()" (keydown.escape)="closeExport()">
+            <h2 id="export-title">{{ 'mydata.otp.exportTitle' | t }}</h2>
+            <p id="export-text" class="hint">{{ 'mydata.otp.exportText' | t }}</p>
+            <p><strong>{{ 'mydata.otp.exportLink' | t }}</strong></p>
+            <p class="setup-key">{{ ex.link }}</p>
+            <p class="row"><button type="button" id="export-cancel" class="secondary" (click)="closeExport()">{{ 'common.cancel' | t }}</button></p>
+          </div>
+        </div>
+      }
+
       @if (otpSetup(); as sk) {
         <div class="backdrop">
           <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="setup-title" aria-describedby="setup-text" (click)="$event.stopPropagation()" (keydown.escape)="closeSetupKey()">
@@ -666,6 +680,8 @@ export class MyDataPage implements OnInit, OnDestroy {
   readonly progress = signal('');
   readonly otpForm = signal<OtpForm | null>(null);
   readonly otpSetup = signal<{ secret: string } | null>(null);
+  /** The Google export link for every authenticator item, shown once in a dialog. */
+  readonly otpExport = signal<{ link: string; count: number } | null>(null);
   /** The current authenticator code, and whole seconds left in its window. Kept only while an item is open. */
   readonly otpCode = signal('');
   readonly otpSeconds = signal(0);
@@ -703,7 +719,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     return list.length > 0 && list.every((i) => this.checked().has(keyOf(i)));
   });
   readonly someChecked = computed(() => this.checked().size > 0 && !this.allChecked());
-  readonly modalOpen = computed(() => this.moving() !== null || this.bulkDelete() !== null || this.otpForm() !== null || this.otpSetup() !== null);
+  readonly modalOpen = computed(() => this.moving() !== null || this.bulkDelete() !== null || this.otpForm() !== null || this.otpSetup() !== null || this.otpExport() !== null);
   readonly otpGrouped = computed(() => (this.otpCode() ? groupDigits(this.otpCode()) : ''));
   readonly otpCountText = computed(() => {
     const left = this.otpSeconds();
@@ -1713,8 +1729,9 @@ export class MyDataPage implements OnInit, OnDestroy {
     const next: OtpForm = { ...f, [field]: value };
     if (field === 'paste') {
       // A pasted link fills the name and issuer, when they are still empty. Validation waits for Save.
-      const read = readSetup(value);
-      if (read.ok) {
+      const reads = readSetups(value);
+      const read = reads.length === 1 ? reads[0] : null;
+      if (read?.ok) {
         if (next.name === '') next.name = defaultTitle(read.issuer, read.account);
         if (next.issuer === '') next.issuer = read.issuer;
       }
@@ -1722,41 +1739,66 @@ export class MyDataPage implements OnInit, OnDestroy {
     this.otpForm.set(next);
   }
 
-  /** Validates on submit only. The secret is never echoed back in a message. */
+  /**
+   * Validates on submit only. The secret is never echoed back in a message. One setup is saved with the name and issuer
+   * typed; a Google export can hold several codes, and each one is saved under its own name.
+   */
   async saveOtp(event: Event): Promise<void> {
     event.preventDefault();
     const f = this.otpForm();
     const key = this.key();
     if (!f || !key) return;
-    const read = readSetup(f.paste);
-    if (!read.ok) {
-      this.otpForm.set({ ...f, invalid: true, error: t(`mydata.otp.${read.key}`, { p: read.p ?? 0, n: read.n ?? 0, a: read.a ?? '' }) });
+    const reads = readSetups(f.paste);
+    const bad = reads.find((r) => !r.ok);
+    if (bad && !bad.ok) {
+      this.otpForm.set({ ...f, invalid: true, error: t(`mydata.otp.${bad.key}`, { p: bad.p ?? 0, n: bad.n ?? 0, a: bad.a ?? '' }) });
       setTimeout(() => document.getElementById('otp-paste')?.focus());
       return;
     }
-    const issuer = (f.issuer.trim() || read.issuer).slice(0, 200);
-    const value: OtpSecret = {
-      type: 'otp',
-      title: (f.name.trim() || defaultTitle(issuer, read.account)).slice(0, 200),
-      issuer,
-      account: read.account,
-      secret: read.secret,
-      algorithm: read.algorithm,
-      digits: read.digits,
-      period: read.period,
-    };
+    const setups = reads.filter((r): r is Extract<SetupRead, { ok: true }> => r.ok);
+    const single = setups.length === 1;
+    const values: OtpSecret[] = setups.map((read) => {
+      const issuer = single ? (f.issuer.trim() || read.issuer).slice(0, 200) : read.issuer;
+      return {
+        type: 'otp',
+        title: (single && f.name.trim() ? f.name.trim() : defaultTitle(issuer, read.account)).slice(0, 200),
+        issuer,
+        account: read.account,
+        secret: read.secret,
+        algorithm: read.algorithm,
+        digits: read.digits,
+        period: read.period,
+      };
+    });
     this.busy.set(true);
     try {
-      await this.storePassword(key, value, this.currentParent());
+      for (const value of values) await this.storePassword(key, value, this.currentParent());
       this.otpForm.set(null);
       this.restoreFocus();
-      this.message.set(t('mydata.otp.saved'));
+      this.message.set(values.length === 1 ? t('mydata.otp.saved') : t('mydata.otp.savedMany', { n: values.length }));
       await this.load();
     } catch (error) {
       this.message.set(messageFor(error));
     } finally {
       this.busy.set(false);
     }
+  }
+
+  /** Export every authenticator item in Google's format. It holds the secrets, so it is shown once, in a dialog. */
+  openExport(): void {
+    const entries = this.passwords().filter((p) => p.otp !== null).map((p) => p.otp as OtpSecret);
+    if (entries.length === 0) {
+      this.message.set(t('mydata.otp.noneToExport'));
+      return;
+    }
+    this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    this.otpExport.set({ link: encodeMigration(entries), count: entries.length });
+    this.focusCancel('export-cancel');
+  }
+
+  closeExport(): void {
+    this.otpExport.set(null);
+    this.restoreFocus();
   }
 
   // ---- Passwords ---------------------------------------------------------
