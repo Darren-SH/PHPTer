@@ -20,7 +20,7 @@ final class LogStore
     {
     }
 
-    public function add(string $app, string $req, string $op, string $exc, string $at, string $msg): void
+    public function add(string $app, string $req, string $op, string $exc, string $at, string $msg, string $level = 'error'): void
     {
         $now = $this->clock->nowMs();
         $app = Logger::clean($app, 64);
@@ -29,7 +29,8 @@ final class LogStore
         $exc = Logger::clean($exc, 200);
         $at = Logger::clean($at, 200);
         $msg = Logger::clean($msg, 500);
-        $key = hash('sha256', implode("\x1f", [$app, $exc, $at, $msg]));
+        $level = $level === 'warning' ? 'warning' : 'error';
+        $key = hash('sha256', implode("\x1f", [$app, $level, $exc, $at, $msg]));
 
         $bump = $this->pdo->prepare('UPDATE log_events SET count = count + 1, last_t = ?, req = ? WHERE dedupe_key = ?');
         $bump->execute([$now, $req, $key]);
@@ -40,7 +41,7 @@ final class LogStore
             $insert = $this->pdo->prepare(
                 'INSERT INTO log_events (id, t, last_t, level, app, req, op, exc, msg, at, count, dedupe_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)'
             );
-            $insert->execute([Uuid7::generate($now), $now, $now, 'error', $app, $req, $op, $exc, $msg, $at, $key]);
+            $insert->execute([Uuid7::generate($now), $now, $now, $level, $app, $req, $op, $exc, $msg, $at, $key]);
         } catch (PDOException) {
             // Another request stored the same error first: count it there instead.
             $bump->execute([$now, $req, $key]);

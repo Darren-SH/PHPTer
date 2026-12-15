@@ -16,6 +16,7 @@ use PHPTer\SsoHub\Flow\ProxyTapFlow;
 use PHPTer\SsoHub\Auth\SessionService;
 use PHPTer\SsoHub\Auth\TagUrl;
 use PHPTer\SsoHub\Auth\RateLimiter;
+use PHPTer\SsoHub\Support\LogIngest;
 use PHPTer\SsoHub\Flow\LoginService;
 use PHPTer\SsoHub\Flow\QrFlow;
 use PHPTer\SsoHub\Flow\SignInExpectation;
@@ -232,6 +233,39 @@ final class Schema
                 'errorsLast24h' => Type::nonNull(Type::int()),
                 'errorsTotal' => Type::nonNull(Type::int()),
                 'latestAt' => Type::nonNull(Type::float()),
+            ],
+        ]);
+        // Apps send their logs with ingestLogs, using a log-source credential (see LogIngest).
+        $logEvent = new InputObjectType([
+            'name' => 'LogEventInput',
+            'fields' => [
+                'eid' => Type::nonNull(Type::string()),
+                't' => Type::string(),
+                'level' => Type::nonNull(Type::string()),
+                'req' => Type::string(),
+                'op' => Type::string(),
+                'status' => Type::int(),
+                'ms' => Type::int(),
+                'exc' => Type::string(),
+                'msg' => Type::nonNull(Type::string()),
+                'at' => Type::string(),
+            ],
+        ]);
+        $logBatch = new InputObjectType([
+            'name' => 'LogBatchInput',
+            'fields' => [
+                'v' => Type::nonNull(Type::int()),
+                'dropped' => Type::int(),
+                'events' => Type::nonNull(Type::listOf(Type::nonNull($logEvent))),
+            ],
+        ]);
+        $ingestResult = new ObjectType([
+            'name' => 'IngestLogsResult',
+            'fields' => [
+                'accepted' => Type::nonNull(Type::int()),
+                'duplicate' => Type::nonNull(Type::int()),
+                'rejected' => Type::nonNull(Type::int()),
+                'rejectedEids' => Type::nonNull(Type::listOf(Type::nonNull(Type::string()))),
             ],
         ]);
         $logEntry = new ObjectType([
@@ -936,6 +970,29 @@ final class Schema
                     'resolve' => fn (mixed $root, array $args, RequestContext $ctx): bool => $this->adminAction($ctx, function (WebsiteAdmin $admin) use ($args): void {
                         $admin->setReturnUrls((string) $args['id'], array_values((array) $args['returnUrls']));
                     }),
+                ],
+                'ingestLogs' => [
+                    'type' => Type::nonNull($ingestResult),
+                    'args' => ['batch' => Type::nonNull($logBatch)],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        if ($ctx->logSource === null) {
+                            throw AppError::authFailed();
+                        }
+                        $batch = $args['batch'];
+                        if ((int) $batch['v'] !== 1) {
+                            throw new AppError('UNSUPPORTED_VERSION', 'Only batch version 1 is accepted.');
+                        }
+                        if (count($batch['events']) > LogIngest::MAX_EVENTS || strlen((string) json_encode($batch)) > LogIngest::MAX_BYTES) {
+                            throw new AppError('BATCH_TOO_LARGE', 'A batch holds at most 40 events and 40 KB.');
+                        }
+                        $retryMs = $this->limiter->hit('log:' . $ctx->logSource, 30, 60_000);
+                        if ($retryMs !== null) {
+                            throw new AppError('RATE_LIMITED', 'Too many log batches; retry later.', ['retryAfterMs' => $retryMs]);
+                        }
+
+                        return (new LogIngest($this->pdo, new LogStore($this->pdo, $this->clock), $this->clock))
+                            ->ingest($ctx->logSource, $batch);
+                    },
                 ],
                 'clearLogEntries' => [
                     'type' => Type::nonNull(Type::int()),

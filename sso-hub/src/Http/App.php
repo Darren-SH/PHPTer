@@ -9,6 +9,7 @@ use GraphQL\GraphQL;
 use PHPTer\SsoHub\Auth\RateLimiter;
 use PHPTer\SsoHub\Backup\BackupService;
 use PHPTer\SsoHub\Support\AppError;
+use PHPTer\SsoHub\Auth\LogSources;
 use PHPTer\SsoHub\Auth\SiteAuth;
 use PHPTer\SsoHub\Auth\SessionService;
 use PHPTer\SsoHub\Auth\SignOutReturn;
@@ -98,6 +99,7 @@ final class App
         $login = new LoginService($pdo, $verifier, $sessions, $limiter, $clock);
         $sites = new SiteFlow($pdo, $clock, $config->hubOrigin, $config->loginRequestMinutes);
         $siteAuth = new SiteAuth($pdo);
+        $logSources = new LogSources($pdo, $clock);
         $qr = new QrFlow($pdo, $clock, $config->hubOrigin, $config->qrRequestMinutes);
         $registration = new RegistrationFlow($pdo, $clock, $config->hubOrigin, $verifier, $config->peppers, $limiter);
         // Limits on every query (design §7): depth 8, and no introspection unless GRAPHQL_INTROSPECTION=1.
@@ -132,7 +134,7 @@ final class App
         $store = new LogStore($pdo, $clock);
         $projectRoot = dirname(__DIR__, 2) . '/';
 
-        $app->post('/graphql', function (Request $request) use ($config, $schema, $siteAuth, $cookieName, $maxAge, $expectCookie, $expectMaxAge, $logger, $store, $projectRoot) {
+        $app->post('/graphql', function (Request $request) use ($config, $schema, $siteAuth, $cookieName, $maxAge, $expectCookie, $expectMaxAge, $logger, $store, $projectRoot, $logSources) {
             $origin = $request->getHeaderLine('Origin');
             if ($origin !== '' && $origin !== $config->origin()) {
                 return self::json(new Psr7Response(), ['error' => 'forbidden origin'], 403);
@@ -157,6 +159,7 @@ final class App
             );
 
             $ctx->websiteId = $siteAuth->authenticate($request->getHeaderLine('Authorization'));
+            $ctx->logSource = $ctx->websiteId === null ? $logSources->authenticate($request->getHeaderLine('Authorization')) : null;
             $ctx->expectationToken = $request->getCookieParams()[$expectCookie] ?? null;
 
             $variables = is_array($body['variables'] ?? null) ? $body['variables'] : null;
