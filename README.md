@@ -40,7 +40,7 @@ Variables read outside `Config.php`:
 | `MYSQL_PASSWORD` | MySQL password | Yes | Unset |
 | `BACKUP_DIR`, `RESTORE_DIR`, `BACKUP_PART_BYTES` | Backup and restore folders, and backup part size | No | Under the SQLite folder; 50 MB parts |
 | `LOG_LEVEL` | Lowest level written: `debug`, `info`, `warning` or `error` | No | `info` |
-| `LOG_SINK` | Where log lines go: `syslog` (the system journal) or `file` (needs `LOG_PATH`). If a sink fails, the line goes to PHP's error log | No | `syslog` |
+| `LOG_SINK` | Where log lines go: `file` (needs `LOG_PATH`) or `syslog` (the system journal). If a sink fails, the line goes to PHP's error log | No | `file` |
 | `LOG_PATH` | Log file when `LOG_SINK=file`. The folder is created 2750 and the file 0640 | No | `sso-hub/var/log/hub.log` |
 | `LOG_IDENT` | Name that identifies the hub in the log | No | `phpter-hub` |
 
