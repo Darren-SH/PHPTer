@@ -17,6 +17,8 @@ export interface LogApp {
 export interface LogEntry {
   id: string;
   time: number;
+  firstTime: number;
+  count: number;
   level: string;
   app: string;
   requestId: string | null;
@@ -326,6 +328,7 @@ export class AdminLogsPage implements OnInit {
             <li>
               <p class="when"><time [attr.datetime]="iso(e.time)">{{ when(e.time) }}</time></p>
               <dl>
+                <dt>{{ 'logs.colCount' | t }}</dt><dd class="num-value">{{ e.count }}</dd>
                 <dt>{{ 'logs.colOp' | t }}</dt><dd>{{ e.op ?? '' }}</dd>
                 <dt>{{ 'logs.colException' | t }}</dt><dd>{{ e.exc ?? '' }}</dd>
                 <dt>{{ 'logs.colMessage' | t }}</dt><dd>{{ e.msg }}</dd>
@@ -339,12 +342,13 @@ export class AdminLogsPage implements OnInit {
           <table class="wide">
             <caption class="visually-hidden">{{ 'logs.appTitle' | t: { app: app() } }}</caption>
             <thead>
-              <tr><th scope="col" class="nowrap">{{ 'logs.colTime' | t }}</th><th scope="col" class="nowrap">{{ 'logs.colOp' | t }}</th><th scope="col" class="nowrap">{{ 'logs.colException' | t }}</th><th scope="col">{{ 'logs.colMessage' | t }}</th><th scope="col" class="nowrap">{{ 'logs.colLocation' | t }}</th><th scope="col" class="nowrap">{{ 'logs.colRequest' | t }}</th></tr>
+              <tr><th scope="col" class="nowrap">{{ 'logs.colTime' | t }}</th><th scope="col" class="num">{{ 'logs.colCount' | t }}</th><th scope="col" class="nowrap">{{ 'logs.colOp' | t }}</th><th scope="col" class="nowrap">{{ 'logs.colException' | t }}</th><th scope="col">{{ 'logs.colMessage' | t }}</th><th scope="col" class="nowrap">{{ 'logs.colLocation' | t }}</th><th scope="col" class="nowrap">{{ 'logs.colRequest' | t }}</th></tr>
             </thead>
             <tbody>
               @for (e of entries(); track e.id) {
                 <tr>
                   <td class="nowrap"><time [attr.datetime]="iso(e.time)">{{ when(e.time) }}</time></td>
+                  <td class="num">{{ e.count }}</td>
                   <td class="nowrap">{{ e.op ?? '' }}</td>
                   <td class="nowrap">{{ e.exc ?? '' }}</td>
                   <td>{{ e.msg }}</td>

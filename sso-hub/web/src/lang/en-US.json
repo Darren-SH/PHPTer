@@ -219,6 +219,7 @@
   "logs.cleared": "Cleared {count} errors.",
   "logs.clearedAll": "All errors cleared.",
   "logs.clearing": "Clearing…",
+  "logs.colCount": "Count",
   "logs.colException": "Exception",
   "logs.colLocation": "Location",
   "logs.colMessage": "Message",

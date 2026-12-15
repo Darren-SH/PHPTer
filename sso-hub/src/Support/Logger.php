@@ -87,7 +87,7 @@ final class Logger
             't' => gmdate('Y-m-d\TH:i:s\Z', intdiv($this->clock->nowMs(), 1000)),
             'level' => $level,
             'app' => $this->ident,
-            'req' => $req,
+            'req' => $req === null ? null : self::clean($req, 64),
             'op' => self::clean($op, 80),
             'status' => $status,
             'ms' => $ms,
@@ -158,7 +158,8 @@ final class Logger
     }
 
     /** Removes control characters and newlines, and cuts to the length. A line is always one line. */
-    private static function clean(string $text, int $max): string
+    /** The one cleaning rule for every field: control characters become spaces and the length is capped. Also used for stored errors. */
+    public static function clean(string $text, int $max): string
     {
         $text = (string) preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $text);
         $text = trim($text);
