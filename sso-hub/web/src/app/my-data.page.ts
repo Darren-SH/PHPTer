@@ -117,7 +117,7 @@ const dec = new TextDecoder();
                 @if (perItem(); as s) {
                   @if (s.ok) { <button type="button" role="menuitem" (click)="menuAction('openSelected')">{{ 'mydata.open' | t }}</button> }
                   @if (s.kind === 'file' && s.ok && s.badge === 'FILE') { <button type="button" role="menuitem" (click)="menuAction('downloadSelected')">{{ 'mydata.download' | t }}</button> }
-                  @if ((s.kind === 'folder' || s.kind === 'file') && s.ok) { <button type="button" role="menuitem" (click)="menuAction('renameSelected')">{{ 'mydata.rename' | t }}</button> }
+                  @if ((s.kind === 'folder' || s.kind === 'file' || s.kind === 'otp') && s.ok) { <button type="button" role="menuitem" (click)="menuAction('renameSelected')">{{ 'mydata.rename' | t }}</button> }
                   @if (s.ok) {
                     <button type="button" role="menuitem" (click)="menuAction('moveSelected')">{{ 'mydata.move' | t }}</button>
                     <button type="button" role="menuitem" (click)="menuAction('copySelected')">{{ 'mydata.copy' | t }}</button>
@@ -136,7 +136,7 @@ const dec = new TextDecoder();
             @if (perItem(); as s) {
               @if (s.ok) { <button type="button" class="hide-phone" (click)="openSelected()">{{ 'mydata.open' | t }}</button> }
               @if (s.kind === 'file' && s.ok && s.badge === 'FILE') { <button type="button" class="hide-phone" (click)="downloadSelected()">{{ 'mydata.download' | t }}</button> }
-              @if ((s.kind === 'folder' || s.kind === 'file') && s.ok) { <button type="button" class="hide-phone" (click)="renameSelected()">{{ 'mydata.rename' | t }}</button> }
+              @if ((s.kind === 'folder' || s.kind === 'file' || s.kind === 'otp') && s.ok) { <button type="button" class="hide-phone" (click)="renameSelected()">{{ 'mydata.rename' | t }}</button> }
               @if (s.ok) {
                 <button type="button" class="hide-phone" (click)="moveSelected()">{{ 'mydata.move' | t }}</button>
                 <button type="button" class="hide-phone" (click)="copySelected()">{{ 'mydata.copy' | t }}</button>
@@ -493,6 +493,22 @@ const dec = new TextDecoder();
         </div>
       }
 
+      @if (otpRename(); as rn) {
+        <div class="backdrop" (click)="closeOtpRename()">
+          <form class="dialog" role="dialog" aria-modal="true" aria-labelledby="otp-rename-title" (click)="$event.stopPropagation()" (keydown.escape)="closeOtpRename()" (submit)="applyOtpRename($event)">
+            <h2 id="otp-rename-title">{{ 'mydata.renameTitle' | t }}</h2>
+            <label>{{ 'mydata.name' | t }}
+              <input id="otp-rename-name" name="name" maxlength="200" [value]="rn.name" [attr.aria-invalid]="rn.error ? 'true' : null" [attr.aria-describedby]="rn.error ? 'otp-rename-error' : null" (input)="otpRenameField(val($event))">
+            </label>
+            @if (rn.error) { <p id="otp-rename-error" class="message" role="alert">{{ rn.error }}</p> }
+            <p class="row">
+              <button type="submit" [disabled]="busy()">{{ 'mydata.save' | t }}</button>
+              <button type="button" class="secondary" (click)="closeOtpRename()">{{ 'common.cancel' | t }}</button>
+            </p>
+          </form>
+        </div>
+      }
+
       @if (otpExport(); as ex) {
         <div class="backdrop">
           <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="export-title" aria-describedby="export-text" (click)="$event.stopPropagation()" (keydown.escape)="closeExport()">
@@ -682,6 +698,8 @@ export class MyDataPage implements OnInit, OnDestroy {
   readonly otpSetup = signal<{ secret: string } | null>(null);
   /** The Google export link for every authenticator item, shown once in a dialog. */
   readonly otpExport = signal<{ link: string; count: number } | null>(null);
+  /** Renaming an authenticator code changes only its name; the secret and settings stay as they are. */
+  readonly otpRename = signal<{ id: string; name: string; error: string } | null>(null);
   /** The current authenticator code, and whole seconds left in its window. Kept only while an item is open. */
   readonly otpCode = signal('');
   readonly otpSeconds = signal(0);
@@ -719,7 +737,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     return list.length > 0 && list.every((i) => this.checked().has(keyOf(i)));
   });
   readonly someChecked = computed(() => this.checked().size > 0 && !this.allChecked());
-  readonly modalOpen = computed(() => this.moving() !== null || this.bulkDelete() !== null || this.otpForm() !== null || this.otpSetup() !== null || this.otpExport() !== null);
+  readonly modalOpen = computed(() => this.moving() !== null || this.bulkDelete() !== null || this.otpForm() !== null || this.otpSetup() !== null || this.otpExport() !== null || this.otpRename() !== null);
   readonly otpGrouped = computed(() => (this.otpCode() ? groupDigits(this.otpCode()) : ''));
   readonly otpCountText = computed(() => {
     const left = this.otpSeconds();
@@ -1330,9 +1348,56 @@ export class MyDataPage implements OnInit, OnDestroy {
   }
 
   rename(item: Item): void {
+    if (item.kind === 'otp') {
+      const otp = this.otpOf(item);
+      if (!otp) return;
+      this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      this.otpRename.set({ id: item.id, name: otp.title, error: '' });
+      setTimeout(() => document.getElementById('otp-rename-name')?.focus());
+      return;
+    }
     const e = this.entries().find((x) => x.id === item.id);
     if (e) this.renaming.set({ ...e });
     this.message.set('');
+  }
+
+  closeOtpRename(): void {
+    this.otpRename.set(null);
+    this.restoreFocus();
+  }
+
+  otpRenameField(value: string): void {
+    const r = this.otpRename();
+    if (r) this.otpRename.set({ ...r, name: value, error: '' });
+  }
+
+  /** Re-seals the authenticator item with the new name. The secret and settings are copied unchanged. */
+  async applyOtpRename(event: Event): Promise<void> {
+    event.preventDefault();
+    const r = this.otpRename();
+    const key = this.key();
+    if (!r || !key) return;
+    const name = r.name.trim();
+    if (name === '' || name.length > 200) {
+      this.otpRename.set({ ...r, error: t('mydata.nameRules') });
+      setTimeout(() => document.getElementById('otp-rename-name')?.focus());
+      return;
+    }
+    const row = this.passwords().find((x) => x.id === r.id);
+    if (!row?.otp) return;
+    this.busy.set(true);
+    try {
+      const sealed = await encryptText(key, JSON.stringify({ ...row.otp, title: name } satisfies OtpSecret));
+      await this.api.request(SAVE_VAULT_ENTRY, { id: r.id, iv: sealed.iv, ct: sealed.ct });
+      this.otpRename.set(null);
+      this.restoreFocus();
+      this.message.set(t('mydata.otp.renamed'));
+      await this.load();
+    } catch (error) {
+      this.otpRename.set({ ...r, error: messageFor(error) });
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   renameField(value: string): void {

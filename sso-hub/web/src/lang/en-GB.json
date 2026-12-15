@@ -312,6 +312,7 @@
   "mydata.otp.nosecret": "This link has no secret key. Copy the whole link again.",
   "mydata.otp.period": "This code changes every {n} seconds. Only 15 to 120 seconds are supported.",
   "mydata.otp.readTime": "Read time left",
+  "mydata.otp.renamed": "Authenticator code renamed.",
   "mydata.otp.save": "Save code",
   "mydata.otp.saved": "Authenticator code saved.",
   "mydata.otp.savedMany": "{n} authenticator codes saved.",
