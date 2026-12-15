@@ -584,4 +584,29 @@ final class GraphqlTest extends DbTestCase
 
         self::assertSame('FLOW_EXPIRED', $result['errors'][0]['extensions']['code']);
     }
+
+    public function testMyDataItemsWithMillisecondTimesAreReturned(): void
+    {
+        $this->addWebsite('siteA', 'Site A');
+        $this->insertUser('alice', 'alice');
+        $alice = new RequestContext('203.0.113.5', $this->sessions->create('alice'));
+        $iv = 'AAAAAAAAAAAAAAAA';
+        $this->execute('mutation($iv: String!, $ct: String!) { setVaultCheck(iv: $iv, ct: $ct) }', ['iv' => $iv, 'ct' => 'Y2hlY2tjaXBoZXJ0ZXh0'], $alice);
+
+        $saved = $this->execute(
+            'mutation($id: ID, $parentId: ID, $kind: String!, $metaIv: String!, $metaCt: String!, $bodyIv: String, $bodyCt: String) { saveMyDataItem(id: $id, parentId: $parentId, kind: $kind, metaIv: $metaIv, metaCt: $metaCt, bodyIv: $bodyIv, bodyCt: $bodyCt) { id parentId kind metaIv metaCt createdAt updatedAt } }',
+            ['id' => null, 'parentId' => null, 'kind' => 'folder', 'metaIv' => $iv, 'metaCt' => 'c2VjcmV0Y2lwaGVydGV4dA'],
+            $alice,
+        );
+        self::assertArrayNotHasKey('errors', $saved, 'saving a folder must not fail on its timestamps');
+        $folderId = $saved['data']['saveMyDataItem']['id'];
+
+        $root = $this->execute('query($parentId: ID) { myDataList(parentId: $parentId) { id parentId kind metaIv metaCt createdAt updatedAt } }', ['parentId' => null], $alice);
+        self::assertArrayNotHasKey('errors', $root, 'listing the root must not fail on its timestamps');
+        self::assertSame($folderId, $root['data']['myDataList'][0]['id']);
+        self::assertGreaterThan(2147483647, $root['data']['myDataList'][0]['createdAt'], 'a millisecond time is larger than 32 bits');
+
+        $inside = $this->execute('query($parentId: ID) { myDataList(parentId: $parentId) { id } }', ['parentId' => $folderId], $alice);
+        self::assertArrayNotHasKey('errors', $inside, 'a folder can be opened after it is created');
+    }
 }
