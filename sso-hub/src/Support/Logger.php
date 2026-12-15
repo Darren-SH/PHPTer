@@ -72,6 +72,11 @@ final class Logger
         $this->write('error', $op, $msg, $req, $exc, $at, $status, $ms);
     }
 
+    public function app(): string
+    {
+        return $this->ident;
+    }
+
     /** The JSON line for an event, or null when the level is below LOG_LEVEL. Public so tests can check the format. */
     public function line(string $level, string $op, string $msg, ?string $req = null, ?string $exc = null, ?string $at = null, ?int $status = null, ?int $ms = null): ?string
     {
