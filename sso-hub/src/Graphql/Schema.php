@@ -93,8 +93,9 @@ final class Schema
                 'kind' => Type::nonNull(Type::string()),
                 'metaIv' => Type::nonNull(Type::string()),
                 'metaCt' => Type::nonNull(Type::string()),
-                'createdAt' => Type::nonNull(Type::int()),
-                'updatedAt' => Type::nonNull(Type::int()),
+                // Millisecond times are past the 32-bit range of GraphQL Int, so they are sent as Float (exact to 2^53).
+                'createdAt' => Type::nonNull(Type::float()),
+                'updatedAt' => Type::nonNull(Type::float()),
             ],
         ]);
         $myDataBody = new ObjectType([
