@@ -33,9 +33,9 @@ final class LoggerTest extends TestCase
         }
     }
 
-    private function logger(string $level = 'info', string $sink = 'error_log', ?string $path = null): Logger
+    private function logger(string $level = 'info', string $sink = 'file', ?string $path = null): Logger
     {
-        return new Logger($level, $sink, 'phpter-hub', $path, new FixedClock(1_797_379_200_000));
+        return new Logger($level, $sink, 'phpter-hub', $path ?? $this->dir . '/hub.log', new FixedClock(1_797_379_200_000));
     }
 
     public function testOneJsonLineWithTheFixedFields(): void
@@ -116,7 +116,13 @@ final class LoggerTest extends TestCase
     public function testFileSinkNeedsAPath(): void
     {
         $this->expectException(InvalidArgumentException::class);
-        $this->logger('info', 'file', null);
+        new Logger('info', 'file', 'phpter-hub', null, new FixedClock(1_797_379_200_000));
+    }
+
+    public function testErrorLogIsOnlyTheFallbackNotASinkSetting(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->logger('info', 'error_log');
     }
 
     public function testRejectsUnknownSettings(): void
