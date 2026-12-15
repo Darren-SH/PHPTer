@@ -17,6 +17,16 @@ final class SiteAuthTest extends DbTestCase
         self::assertSame($id, (new SiteAuth($this->pdo))->authenticate("Bearer {$id}.{$secret}"));
     }
 
+    public function testNameOfReturnsTheRegisteredNameOnlyForLiveWebsites(): void
+    {
+        [$id] = $this->addSite('siteNamed');
+        self::assertSame('Site siteNamed', (new SiteAuth($this->pdo))->nameOf($id));
+        self::assertNull((new SiteAuth($this->pdo))->nameOf('missing-website-id-00000'));
+
+        [$deletedId] = $this->addSite('siteGone', [self::RETURN_URL], self::NOW);
+        self::assertNull((new SiteAuth($this->pdo))->nameOf($deletedId));
+    }
+
     public function testWrongSecretIsRefused(): void
     {
         [$id] = $this->addSite('AAAAAAAAAAAAAAAAAAAAAA');
