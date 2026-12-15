@@ -10,6 +10,8 @@ namespace PHPTer\SsoHub\Graphql;
  */
 final class RequestContext
 {
+    /** A random id for this request (UUID v7). Written to the log and to every error's extensions. */
+    public ?string $requestId = null;
     public ?string $issuedSessionToken = null;
     public bool $clearSession = false;
     /** Set by the HTTP layer when the request carries valid website credentials (design §7). */
