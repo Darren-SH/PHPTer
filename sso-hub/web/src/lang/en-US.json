@@ -225,6 +225,7 @@
   "mydata.confirmDeleteUnreadable": "Delete this item? It cannot be opened with this key, so its name is hidden.",
   "mydata.contents": "Contents",
   "mydata.copy": "Copy",
+  "mydata.copyTooMany": "This folder has too many items to copy in one go. Copy part of it first.",
   "mydata.countMany": "{count} items",
   "mydata.countOne": "1 item",
   "mydata.createBackup": "Create backup",

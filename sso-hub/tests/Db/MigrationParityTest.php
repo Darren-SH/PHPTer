@@ -46,7 +46,7 @@ final class MigrationParityTest extends TestCase
         'proxy_taps' => ['purpose' => 1, 'blob' => 0, 'used_at' => 0],
         'rate_limits' => ['bucket_key' => 1, 'window_start' => 1, 'count' => 1],
         'vault_meta' => ['user_id' => 1, 'check_iv' => 1, 'check_ct' => 1],
-        'vault_entries' => ['id' => 1, 'user_id' => 1, 'iv' => 1, 'ct' => 1],
+        'vault_entries' => ['id' => 1, 'user_id' => 1, 'iv' => 1, 'ct' => 1, 'parent_id' => 0],
     ];
 
     private const SQLITE_BASELINE = __DIR__ . '/../../migrations/sqlite/0001_baseline.sql';
@@ -61,13 +61,15 @@ final class MigrationParityTest extends TestCase
     private const MYSQL_MYDATA = __DIR__ . '/../../migrations/mysql/0005_my_data.sql';
     private const SQLITE_PURPOSE = __DIR__ . '/../../migrations/sqlite/0006_mydata_purpose.sql';
     private const MYSQL_PURPOSE = __DIR__ . '/../../migrations/mysql/0006_mydata_purpose.sql';
+    private const SQLITE_ITEMS = __DIR__ . '/../../migrations/sqlite/0007_item_folders.sql';
+    private const MYSQL_ITEMS = __DIR__ . '/../../migrations/mysql/0007_item_folders.sql';
 
     public function testBothFoldersHaveTheSameFileNames(): void
     {
         $sqlite = $this->fileNames('sqlite');
         $mysql = $this->fileNames('mysql');
 
-        $this->assertSame(['0001_baseline.sql', '0002_preloaded_keys.sql', '0003_ssh_keys.sql', '0004_backup_keys.sql', '0005_my_data.sql', '0006_mydata_purpose.sql'], $sqlite);
+        $this->assertSame(['0001_baseline.sql', '0002_preloaded_keys.sql', '0003_ssh_keys.sql', '0004_backup_keys.sql', '0005_my_data.sql', '0006_mydata_purpose.sql', '0007_item_folders.sql'], $sqlite);
         $this->assertSame($sqlite, $mysql);
     }
 
@@ -88,6 +90,7 @@ final class MigrationParityTest extends TestCase
         $pdo->exec((string) file_get_contents(self::SQLITE_BACKUP));
         $pdo->exec((string) file_get_contents(self::SQLITE_MYDATA));
         $pdo->exec((string) file_get_contents(self::SQLITE_PURPOSE));
+        $pdo->exec((string) file_get_contents(self::SQLITE_ITEMS));
 
         $tables = $pdo->query(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
@@ -134,6 +137,7 @@ final class MigrationParityTest extends TestCase
             $admin->exec((string) file_get_contents(self::MYSQL_BACKUP));
             $admin->exec((string) file_get_contents(self::MYSQL_MYDATA));
             $admin->exec((string) file_get_contents(self::MYSQL_PURPOSE));
+            $admin->exec((string) file_get_contents(self::MYSQL_ITEMS));
 
             $tables = $admin->query(
                 "SELECT table_name FROM information_schema.tables WHERE table_schema = " . $admin->quote($schema)

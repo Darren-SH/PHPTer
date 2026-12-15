@@ -1,5 +1,4 @@
 import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
 import { messageFor } from './errors';
 import { NfcCancelled, NfcOccupied, RawTagDump, eraseTag, nfcSupported, readRawTag, readTag, readTagUrl, writeEachTag, writeTagUrl } from './nfc';
 import { proofFromTagUrl } from './tag-proof';
@@ -17,7 +16,7 @@ import { TranslatePipe, t } from './i18n';
  */
 @Component({
   selector: 'app-admin-keys',
-  imports: [RouterLink, TranslatePipe, AdminNav],
+  imports: [TranslatePipe, AdminNav],
   template: `
     <section class="card">
       <h1>{{ 'admin.keys' | t }}</h1>

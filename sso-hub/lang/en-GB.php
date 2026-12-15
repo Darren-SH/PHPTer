@@ -74,6 +74,6 @@ return [
     'mydata.kindRules' => 'The item must be a folder or a file.',
     'mydata.folderHasNoBody' => 'A folder has no contents.',
     'mydata.bodyRequired' => 'A new file needs its contents.',
-    'mydata.folderMove' => 'Folders cannot be moved in this version. Move the files inside them instead.',
+    'mydata.moveIntoSelf' => 'A folder cannot be moved into itself or one of its own folders.',
     'mydata.notAFolder' => 'That is not a folder.',
 ];

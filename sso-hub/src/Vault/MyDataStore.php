@@ -122,12 +122,10 @@ final class MyDataStore
     /** Moves a file into another folder (or to the home folder when parentId is null). Folders cannot be moved in v1. */
     public function move(string $userId, string $id, ?string $parentId): void
     {
-        $item = $this->owned($userId, $id);
-        if ((string) $item['kind'] !== 'file') {
-            throw new InvalidArgumentException(Lang::t('mydata.folderMove'));
-        }
+        $this->owned($userId, $id);
         if ($parentId !== null) {
             $this->requireFolder($userId, $parentId);
+            $this->refuseMoveIntoSelf($userId, $id, $parentId);
         }
         $this->pdo->prepare('UPDATE my_data_items SET parent_id = ?, updated_at = ? WHERE id = ? AND user_id = ?')
             ->execute([$parentId, $this->clock->nowMs(), $id, $userId]);
@@ -146,12 +144,33 @@ final class MyDataStore
             $frontier = array_map(static fn (array $r): string => (string) $r['id'], $stmt->fetchAll());
             array_push($ids, ...$frontier);
         }
+        // Passwords and SSH keys can sit in a folder too, so they go with it.
+        $folders = array_values(array_unique($ids));
+        $marks = implode(',', array_fill(0, count($folders), '?'));
+        $this->pdo->prepare("DELETE FROM vault_entries WHERE user_id = ? AND parent_id IN ($marks)")->execute([$userId, ...$folders]);
+        $this->pdo->prepare("DELETE FROM ssh_keys WHERE user_id = ? AND parent_id IN ($marks)")->execute([$userId, ...$folders]);
+
         // Children first, so no row is left pointing at a deleted parent.
         foreach (array_reverse($ids) as $one) {
             $this->pdo->prepare('DELETE FROM my_data_items WHERE id = ? AND user_id = ?')->execute([$one, $userId]);
         }
 
         return count($ids);
+    }
+
+    /** A folder cannot go into itself or into one of its own folders. Walks up from the destination to the root. */
+    private function refuseMoveIntoSelf(string $userId, string $id, string $parentId): void
+    {
+        $cursor = $parentId;
+        for ($guard = 0; $cursor !== null && $guard < 1000; $guard++) {
+            if ($cursor === $id) {
+                throw new InvalidArgumentException(Lang::t('mydata.moveIntoSelf'));
+            }
+            $stmt = $this->pdo->prepare('SELECT parent_id FROM my_data_items WHERE id = ? AND user_id = ?');
+            $stmt->execute([$cursor, $userId]);
+            $row = $stmt->fetch();
+            $cursor = $row === false || $row['parent_id'] === null ? null : (string) $row['parent_id'];
+        }
     }
 
     /** @return array<string, mixed> */

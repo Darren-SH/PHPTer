@@ -25,6 +25,7 @@ final class LegacyAdoptionTest extends TestCase
     private const BACKUP = '0004_backup_keys.sql';
     private const MYDATA = '0005_my_data.sql';
     private const PURPOSE = '0006_mydata_purpose.sql';
+    private const ITEMS = '0007_item_folders.sql';
 
     private string $scratch;
     private ?PDO $pdo = null;
@@ -55,7 +56,7 @@ final class LegacyAdoptionTest extends TestCase
         $this->open();
         $migrator = new Migrator($this->pdo, self::REAL_MIGRATIONS);
 
-        $this->assertSame([self::BASELINE, self::PRELOADED, self::SSH, self::BACKUP, self::MYDATA, self::PURPOSE], $migrator->migrate());
+        $this->assertSame([self::BASELINE, self::PRELOADED, self::SSH, self::BACKUP, self::MYDATA, self::PURPOSE, self::ITEMS], $migrator->migrate());
         $this->assertSame([], $migrator->adoptedByLastRun());
         $this->assertTrue($this->tableExists('websites'));
         $this->assertTrue($this->tableExists('preloaded_keys'));
@@ -74,11 +75,14 @@ final class LegacyAdoptionTest extends TestCase
         $this->pdo->exec('DROP TABLE ssh_keys');
         $this->pdo->exec('DROP TABLE my_data_items');
         $this->pdo->exec('ALTER TABLE users DROP COLUMN backup_key');
+        // The first run also added the folder column to vault_entries, which the legacy hub does not have.
+        $this->pdo->exec('DROP INDEX ix_vault_entries_parent');
+        $this->pdo->exec('ALTER TABLE vault_entries DROP COLUMN parent_id');
         $this->insertLegacyRows(Migrator::LEGACY_CHAIN);
         $tablesBefore = $this->tableNames();
 
         $migrator = new Migrator($this->pdo, self::REAL_MIGRATIONS);
-        $this->assertSame([self::PRELOADED, self::SSH, self::BACKUP, self::MYDATA, self::PURPOSE], $migrator->migrate(), 'only the new migrations are applied; the baseline is not run again');
+        $this->assertSame([self::PRELOADED, self::SSH, self::BACKUP, self::MYDATA, self::PURPOSE, self::ITEMS], $migrator->migrate(), 'only the new migrations are applied; the baseline is not run again');
         $this->assertSame([self::BASELINE], $migrator->adoptedByLastRun());
         $expected = array_merge($tablesBefore, ['preloaded_keys', 'ssh_keys', 'my_data_items']);
         sort($expected);
@@ -90,7 +94,7 @@ final class LegacyAdoptionTest extends TestCase
         foreach (Migrator::LEGACY_CHAIN as $name) {
             $this->assertSame('applied', $byName[$name], $name . ' must show as applied');
         }
-        $this->assertCount(19, $states);
+        $this->assertCount(20, $states);
         $notes = array_column($states, 'note', 'name');
         $this->assertSame('adopted, not run', $notes[self::BASELINE]);
         $this->assertSame([], $migrator->migrate(), 'a second run adopts and applies nothing');
