@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PHPTer\SsoHub\Http;
 
+use GraphQL\Error\Error;
 use GraphQL\GraphQL;
 use PHPTer\SsoHub\Auth\RateLimiter;
 use PHPTer\SsoHub\Backup\BackupService;
@@ -27,6 +28,8 @@ use PHPTer\SsoHub\Graphql\RequestContext;
 use PHPTer\SsoHub\Graphql\Schema;
 use PHPTer\SsoHub\Support\Clock;
 use PHPTer\SsoHub\Support\Lang;
+use PHPTer\SsoHub\Support\Logger;
+use PHPTer\SsoHub\Support\Uuid7;
 use PDO;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
@@ -43,6 +46,28 @@ final class App
 {
     public const CSRF_HEADER = 'x-phpter-csrf';
     private const MAX_BODY_BYTES = 65536;
+
+    /**
+     * Logs every unhandled resolver error with the request id before the client sees "Internal server error", and puts
+     * the request id in each error's extensions. The log line carries only the exception class and where it happened,
+     * never its message, which may hold user data.
+     */
+    public static function errorsHandler(Logger $logger, string $requestId, string $operation, string $projectRoot): callable
+    {
+        return static function (array $errors, callable $formatter) use ($logger, $requestId, $operation, $projectRoot): array {
+            return array_map(static function (Error $error) use ($formatter, $logger, $requestId, $operation, $projectRoot): array {
+                $formatted = $formatter($error);
+                if (!$error->isClientSafe()) {
+                    $original = $error->getPrevious() ?? $error;
+                    $at = str_replace($projectRoot, '', $original->getFile()) . ':' . $original->getLine();
+                    $logger->error($operation, 'unhandled error', $requestId, get_class($original), $at);
+                }
+                $formatted['extensions'] = ($formatted['extensions'] ?? []) + ['requestId' => $requestId];
+
+                return $formatted;
+            }, $errors);
+        };
+    }
 
     private const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
         . "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
@@ -100,7 +125,10 @@ final class App
         $app->addRoutingMiddleware();
         $app->addErrorMiddleware(false, false, false);
 
-        $app->post('/graphql', function (Request $request) use ($config, $schema, $siteAuth, $cookieName, $maxAge, $expectCookie, $expectMaxAge) {
+        $logger = new Logger($config->logLevel, $config->logSink, $config->logIdent, $config->logPath, $clock);
+        $projectRoot = dirname(__DIR__, 2) . '/';
+
+        $app->post('/graphql', function (Request $request) use ($config, $schema, $siteAuth, $cookieName, $maxAge, $expectCookie, $expectMaxAge, $logger, $projectRoot) {
             $origin = $request->getHeaderLine('Origin');
             if ($origin !== '' && $origin !== $config->origin()) {
                 return self::json(new Psr7Response(), ['error' => 'forbidden origin'], 403);
@@ -129,7 +157,10 @@ final class App
 
             $variables = is_array($body['variables'] ?? null) ? $body['variables'] : null;
             $operationName = is_string($body['operationName'] ?? null) ? $body['operationName'] : null;
-            $result = GraphQL::executeQuery($schema, $body['query'], null, $ctx, $variables, $operationName)->toArray();
+            $ctx->requestId = Uuid7::generate();
+            $result = GraphQL::executeQuery($schema, $body['query'], null, $ctx, $variables, $operationName)
+                ->setErrorsHandler(self::errorsHandler($logger, $ctx->requestId, $operationName ?? 'anonymous', $projectRoot))
+                ->toArray();
 
             $response = self::json(new Psr7Response(), $result, 200)->withHeader('Cache-Control', 'no-store');
             if ($ctx->issuedSessionToken !== null) {

@@ -27,6 +27,10 @@ final class Config
         public readonly string $webDist,
         public readonly string $cookieName = 'phpter_sid',
         public readonly bool $introspection = false,
+        public readonly string $logLevel = 'info',
+        public readonly string $logSink = 'syslog',
+        public readonly ?string $logPath = null,
+        public readonly string $logIdent = 'phpter-hub',
     ) {
         if (!preg_match('#\Ahttps?://[^/?\#]+(/[^?\#]*[^/?\#])?\z#', $hubOrigin)) {
             throw new InvalidArgumentException('HUB_ORIGIN must be https://host or https://host/base-path, with no trailing slash');
@@ -98,6 +102,10 @@ final class Config
             webDist: self::env('WEB_DIST', dirname(__DIR__) . '/web/dist/browser'),
             cookieName: self::env('COOKIE_NAME', 'phpter_sid'),
             introspection: self::env('GRAPHQL_INTROSPECTION', '0') === '1',
+            logLevel: self::env('LOG_LEVEL', 'info'),
+            logSink: self::env('LOG_SINK', 'syslog'),
+            logPath: self::raw('LOG_PATH') ?: dirname(__DIR__) . '/var/log/hub.log',
+            logIdent: self::env('LOG_IDENT', 'phpter-hub'),
         );
     }
 

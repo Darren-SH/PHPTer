@@ -39,6 +39,12 @@ Variables read outside `Config.php`:
 | `MYSQL_DSN`, `MYSQL_USER` | MySQL connection, used instead of SQLite when `MYSQL_DSN` is set | No | Unset |
 | `MYSQL_PASSWORD` | MySQL password | Yes | Unset |
 | `BACKUP_DIR`, `RESTORE_DIR`, `BACKUP_PART_BYTES` | Backup and restore folders, and backup part size | No | Under the SQLite folder; 50 MB parts |
+| `LOG_LEVEL` | Lowest level written: `debug`, `info`, `warning` or `error` | No | `info` |
+| `LOG_SINK` | Where log lines go: `syslog` (the system journal), `file` (needs `LOG_PATH`) or `error_log` (PHP's error log) | No | `syslog` |
+| `LOG_PATH` | Log file when `LOG_SINK=file`. The folder is created 2750 and the file 0640 | No | `sso-hub/var/log/hub.log` |
+| `LOG_IDENT` | Name that identifies the hub in the log | No | `phpter-hub` |
+
+Log lines are one JSON object each, with fields `t`, `level`, `app`, `req`, `op`, `status`, `ms`, `exc`, `msg` and `at`. Unhandled GraphQL errors are logged with their request id, which is also in the error's `extensions.requestId`. Bodies, passwords, tokens, cookies and secrets are never logged.
 
 Never paste secret values into tickets, logs or the repository. Keep the env file outside the project tree, readable by the web server user and not by others.
 
