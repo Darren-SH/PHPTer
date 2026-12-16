@@ -67,6 +67,21 @@ const enc = new TextEncoder();
 const dec = new TextDecoder();
 
 /** My Data: folders, text and Markdown files, other files, passwords and SSH keys in one encrypted vault. */
+/** Scales a picture down to at most 2000 pixels on its longest side, as a JPEG. Smaller pictures are sent as they are. */
+async function shrinkPicture(file: File): Promise<Blob> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
+  if (scale === 1 && file.size <= 1_000_000) return file;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+  if (!blob) throw new Error('picture could not be prepared');
+  return blob;
+}
+
 @Component({
   selector: 'app-my-data',
   imports: [TranslatePipe],
@@ -501,9 +516,9 @@ const dec = new TextDecoder();
             @if (scanSupported) {
               <p class="row"><button type="button" class="secondary" (click)="scanning() ? stopOtpScan() : startOtpScan()">{{ (scanning() ? 'mydata.otp.scanStop' : 'mydata.otp.scanButton') | t }}</button></p>
               <video id="otp-scan-video" class="scan-video" playsinline muted [hidden]="!scanning()"></video>
-              <p class="hint" role="status">{{ scanNote() }}</p>
             }
             <p class="row"><label>{{ 'mydata.otp.uploadButton' | t }} <input type="file" accept="image/*" (change)="onQrPicture($event)"></label></p>
+            <p class="hint" role="status">{{ scanNote() }}</p>
             <label>{{ 'mydata.otp.nameLabel' | t }}
               <input name="name" maxlength="200" [value]="f.name" (input)="otpField('name', val($event))">
             </label>
@@ -1876,11 +1891,13 @@ export class MyDataPage implements OnInit, OnDestroy {
     input.value = '';
     if (!file) return;
     try {
+      // Phone pictures are often larger than the server accepts. A QR code reads fine at a smaller size, so shrink first.
+      const picture = await shrinkPicture(file);
       const response = await fetch('qr-decode', {
         method: 'POST',
         credentials: 'same-origin',
-        headers: { 'content-type': file.type || 'application/octet-stream', 'x-phpter-csrf': '1' },
-        body: file,
+        headers: { 'content-type': picture.type, 'x-phpter-csrf': '1' },
+        body: picture,
       });
       const json = (await response.json().catch(() => ({}))) as { text?: string };
       const f = this.otpForm();
