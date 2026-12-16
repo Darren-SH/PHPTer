@@ -17,6 +17,8 @@ import { renderMarkdown } from './my-data-md';
 import { generateStandaloneSecret, standaloneKeyWords, standaloneSecretFromWords } from './standalone-backup-key';
 import { generatePassword, PASSWORD_MAX, PASSWORD_MIN } from './password-gen';
 import { barcodeSupported, QrScanner, startQrScan } from './qr-scan';
+import { BrowserMultiFormatReader } from '@zxing/browser';
+import { BarcodeFormat, DecodeHintType } from '@zxing/library';
 import { generateKey, importPrivateKey, KEY_TYPES, KeyType } from './sshkey-crypto';
 import { ViewerService } from './viewer';
 import {
@@ -67,19 +69,21 @@ const enc = new TextEncoder();
 const dec = new TextDecoder();
 
 /** My Data: folders, text and Markdown files, other files, passwords and SSH keys in one encrypted vault. */
-/** Scales a picture down to at most 2000 pixels on its longest side, as a JPEG. Smaller pictures are sent as they are. */
-async function shrinkPicture(file: File): Promise<Blob> {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
-  if (scale === 1 && file.size <= 1_000_000) return file;
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
-  if (!blob) throw new Error('picture could not be prepared');
-  return blob;
+/** Reads a QR code from a picture in the browser, at full resolution, with ZXing's harder search. Null when none is found. */
+async function decodeLocally(file: File): Promise<string | null> {
+  const hints = new Map<DecodeHintType, unknown>([
+    [DecodeHintType.TRY_HARDER, true],
+    [DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.QR_CODE]],
+  ]);
+  const reader = new BrowserMultiFormatReader(hints as never);
+  const url = URL.createObjectURL(file);
+  try {
+    return (await reader.decodeFromImageUrl(url)).getText();
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 @Component({
@@ -1890,14 +1894,22 @@ export class MyDataPage implements OnInit, OnDestroy {
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
+    // Read it here first, at full resolution, with the stronger decoder. The server is tried only if that fails.
+    const local = await decodeLocally(file);
+    if (local) {
+      const f = this.otpForm();
+      if (f) {
+        this.otpForm.set({ ...f, paste: f.paste.trim() ? `${f.paste.trim()}\n${local}` : local, invalid: false, error: '' });
+        this.scanNote.set(t('mydata.otp.uploadAdded'));
+      }
+      return;
+    }
     try {
-      // Phone pictures are often larger than the server accepts. A QR code reads fine at a smaller size, so shrink first.
-      const picture = await shrinkPicture(file);
       const response = await fetch('qr-decode', {
         method: 'POST',
         credentials: 'same-origin',
-        headers: { 'content-type': picture.type, 'x-phpter-csrf': '1' },
-        body: picture,
+        headers: { 'content-type': file.type || 'application/octet-stream', 'x-phpter-csrf': '1' },
+        body: file,
       });
       const json = (await response.json().catch(() => ({}))) as { text?: string };
       const f = this.otpForm();
