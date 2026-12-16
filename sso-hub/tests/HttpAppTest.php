@@ -76,6 +76,23 @@ final class HttpAppTest extends DbTestCase
         self::assertSame(['accepted' => 1, 'duplicate' => 0, 'rejected' => 0], $decoded['data']['ingestLogs']);
     }
 
+    public function testQrDecodeNeedsTheCsrfHeader(): void
+    {
+        $request = (new ServerRequestFactory())->createServerRequest('POST', self::HUB . '/qr-decode', ['REMOTE_ADDR' => '203.0.113.5'])
+            ->withHeader('Content-Type', 'image/png')
+            ->withBody((new StreamFactory())->createStream('x'));
+        self::assertSame(403, $this->app()->handle($request)->getStatusCode());
+    }
+
+    public function testQrDecodeNeedsASignedInUser(): void
+    {
+        $request = (new ServerRequestFactory())->createServerRequest('POST', self::HUB . '/qr-decode', ['REMOTE_ADDR' => '203.0.113.5'])
+            ->withHeader('Content-Type', 'image/png')
+            ->withHeader('x-phpter-csrf', '1')
+            ->withBody((new StreamFactory())->createStream('x'));
+        self::assertSame(401, $this->app()->handle($request)->getStatusCode());
+    }
+
     public function testGraphqlRejectsAnotherOrigin(): void
     {
         $response = $this->graphql(self::ME, ['x-phpter-csrf' => '1'], origin: 'https://evil.example.net');

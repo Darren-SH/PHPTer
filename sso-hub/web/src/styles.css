@@ -31,3 +31,7 @@ h1 {
   font-size: 1.4rem;
   margin: 0 0 1rem;
 }
+
+/* Vault dialogs: the backdrop covers the page; the dialog sits in its middle. */
+.backdrop { position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; padding: 12px; background: #0007; overflow: auto; }
+.scan-video { width: 100%; max-width: 480px; border-radius: 8px; }

@@ -503,6 +503,7 @@ const dec = new TextDecoder();
               <video id="otp-scan-video" class="scan-video" playsinline muted [hidden]="!scanning()"></video>
               <p class="hint" role="status">{{ scanNote() }}</p>
             }
+            <p class="row"><label>{{ 'mydata.otp.uploadButton' | t }} <input type="file" accept="image/*" (change)="onQrPicture($event)"></label></p>
             <label>{{ 'mydata.otp.nameLabel' | t }}
               <input name="name" maxlength="200" [value]="f.name" (input)="otpField('name', val($event))">
             </label>
@@ -582,7 +583,6 @@ const dec = new TextDecoder();
     .mute { color: var(--mute); }
     .message { color: var(--danger); }
     .hint { color: var(--mute); font-size: .9rem; }
-    .scan-video { width: 100%; max-width: 480px; border-radius: 8px; background: #000; }
     .spacer { flex: 1; }
     button, .menu-item { font: inherit; min-height: 44px; min-width: 44px; padding: 6px 12px; border: 1px solid var(--line); background: var(--win); color: var(--ink); border-radius: 8px; cursor: pointer; }
     button:disabled { opacity: .5; cursor: default; }
@@ -1866,6 +1866,32 @@ export class MyDataPage implements OnInit, OnDestroy {
     } catch {
       this.stopOtpScan();
       this.scanNote.set(t('mydata.otp.scanDenied'));
+    }
+  }
+
+  /** Sends a picture of a QR code to the hub, which reads it, and adds the code's text to the paste box. */
+  async onQrPicture(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    try {
+      const response = await fetch('qr-decode', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': file.type || 'application/octet-stream', 'x-phpter-csrf': '1' },
+        body: file,
+      });
+      const json = (await response.json().catch(() => ({}))) as { text?: string };
+      const f = this.otpForm();
+      if (!response.ok || !json.text || !f) {
+        this.scanNote.set(t('mydata.otp.uploadFailed'));
+        return;
+      }
+      this.otpForm.set({ ...f, paste: f.paste.trim() ? `${f.paste.trim()}\n${json.text}` : json.text, invalid: false, error: '' });
+      this.scanNote.set(t('mydata.otp.uploadAdded'));
+    } catch {
+      this.scanNote.set(t('mydata.otp.uploadFailed'));
     }
   }
 
