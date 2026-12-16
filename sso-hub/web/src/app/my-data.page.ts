@@ -582,7 +582,7 @@ const dec = new TextDecoder();
     .mute { color: var(--mute); }
     .message { color: var(--danger); }
     .hint { color: var(--mute); font-size: .9rem; }
-    .scan-video { width: 100%; max-width: 320px; border-radius: 8px; background: #000; }
+    .scan-video { width: 100%; max-width: 480px; border-radius: 8px; background: #000; }
     .spacer { flex: 1; }
     button, .menu-item { font: inherit; min-height: 44px; min-width: 44px; padding: 6px 12px; border: 1px solid var(--line); background: var(--win); color: var(--ink); border-radius: 8px; cursor: pointer; }
     button:disabled { opacity: .5; cursor: default; }

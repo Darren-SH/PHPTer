@@ -17,7 +17,18 @@ export function barcodeSupported(): boolean {
 export async function startQrScan(video: HTMLVideoElement, onText: (text: string) => void): Promise<QrScanner> {
   const Detector = (window as unknown as { BarcodeDetector: DetectorCtor }).BarcodeDetector;
   const detector = new Detector({ formats: ['qr_code'] });
-  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+    audio: false,
+  });
+  // Keep the lens focused on the code as the phone moves. Browsers without this control ignore the request.
+  for (const track of stream.getVideoTracks()) {
+    try {
+      await track.applyConstraints({ advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet] });
+    } catch {
+      // Not supported here; the default focus is used.
+    }
+  }
   video.srcObject = stream;
   await video.play();
 
