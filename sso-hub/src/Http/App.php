@@ -47,7 +47,7 @@ use Slim\Psr7\Stream;
 final class App
 {
     public const CSRF_HEADER = 'x-phpter-csrf';
-    private const MAX_QR_IMAGE_BYTES = 4_194_304;
+    private const MAX_QR_IMAGE_BYTES = 16_777_216;
     private const MAX_BODY_BYTES = 65536;
 
     /**
