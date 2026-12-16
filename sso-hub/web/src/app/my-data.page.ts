@@ -24,7 +24,7 @@ import {
   deriveMyDataBackupKey, gatherBackup, openBackup as readBackupParts, readBackup, sealBackup,
 } from './mydata-backup';
 import { TranslatePipe, t } from './i18n';
-import { codeAt, encodeMigration, groupDigits, readSetup, readSetups, secondsLeft, SetupRead, OtpSettings } from './totp';
+import { codeAt, encodeMigration, groupDigits, readSetup, readSetups, secondsLeft, SetupRead, OtpSettings, migrationBatch } from './totp';
 
 type Cipher = { iv: string; ct: string };
 /** A file's name, note, size and type are sealed together. */
@@ -523,7 +523,11 @@ async function decodeLocally(file: File): Promise<string | null> {
               <video id="otp-scan-video" class="scan-video" playsinline muted [hidden]="!scanning()"></video>
             }
             <p class="row"><label>{{ 'mydata.otp.uploadButton' | t }} <input type="file" accept="image/*" (change)="onQrPicture($event)"></label></p>
-            <p class="hint" role="status">{{ scanNote() }}</p>
+            @if (scanError()) {
+              <p class="message" role="alert">{{ scanNote() }}</p>
+            } @else {
+              <p class="hint" role="status">{{ scanNote() }}</p>
+            }
             <label>{{ 'mydata.otp.nameLabel' | t }}
               <input name="name" maxlength="200" [value]="f.name" (input)="otpField('name', val($event))">
             </label>
@@ -714,6 +718,7 @@ export class MyDataPage implements OnInit, OnDestroy {
   readonly scanSupported = barcodeSupported();
   readonly scanning = signal(false);
   readonly scanNote = signal('');
+  readonly scanError = signal(false);
   private qrScanner: QrScanner | null = null;
 
   private readonly api = inject(HubApi);
@@ -1871,38 +1876,59 @@ export class MyDataPage implements OnInit, OnDestroy {
   async startOtpScan(): Promise<void> {
     const video = document.getElementById('otp-scan-video') as HTMLVideoElement | null;
     if (!video || this.qrScanner) return;
-    const seen = new Set<string>();
+    this.clearScanStatus();
     this.scanning.set(true);
-    this.scanNote.set('');
     try {
       this.qrScanner = await startQrScan(video, (text) => {
-        if (!/^otpauth(-migration)?:/i.test(text) || seen.has(text)) return;
-        seen.add(text);
-        const f = this.otpForm();
-        if (!f) return;
-        this.otpForm.set({ ...f, paste: f.paste.trim() ? `${f.paste.trim()}\n${text}` : text, invalid: false, error: '' });
-        this.scanNote.set(t('mydata.otp.scanCount', { n: seen.size }));
+        if (/^otpauth(-migration)?:/i.test(text)) this.addLink(text);
       });
     } catch {
       this.stopOtpScan();
+      this.scanError.set(true);
       this.scanNote.set(t('mydata.otp.scanDenied'));
     }
   }
 
-  /** Sends a picture of a QR code to the hub, which reads it, and adds the code's text to the paste box. */
+  /** Clears the status from the previous read, so the result of a new read is the only text shown. */
+  private clearScanStatus(): void {
+    this.scanNote.set('');
+    this.scanError.set(false);
+    const f = this.otpForm();
+    if (f && f.error) this.otpForm.set({ ...f, error: '', invalid: false });
+  }
+
+  /** Adds one setup link to the paste box, once, and says how far the current export has got. */
+  private addLink(text: string): void {
+    const f = this.otpForm();
+    if (!f) return;
+    const lines = f.paste.split('\n').map((line) => line.trim()).filter((line) => line !== '');
+    if (lines.includes(text)) return;
+    lines.push(text);
+    this.otpForm.set({ ...f, paste: lines.join('\n'), invalid: false, error: '' });
+    this.scanError.set(false);
+    const last = [...lines].reverse().map((line) => migrationBatch(line)).find((b) => b !== null);
+    if (!last) {
+      this.scanNote.set(t('mydata.otp.linkAdded'));
+      return;
+    }
+    const have = new Set(lines.map((line) => migrationBatch(line)).filter((b) => b?.id === last.id).map((b) => b!.index)).size;
+    this.scanNote.set(
+      have < last.size
+        ? t('mydata.otp.batchProgress', { have, need: last.size })
+        : t('mydata.otp.batchComplete', { need: last.size }),
+    );
+  }
+
+  /** Reads a picture of a QR code and adds its setup link to the paste box. The browser reads it first; the hub is tried if that fails. */
   async onQrPicture(event: Event): Promise<void> {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
-    // Read it here first, at full resolution, with the stronger decoder. The server is tried only if that fails.
+    this.clearScanStatus();
     const local = await decodeLocally(file);
     if (local) {
-      const f = this.otpForm();
-      if (f) {
-        this.otpForm.set({ ...f, paste: f.paste.trim() ? `${f.paste.trim()}\n${local}` : local, invalid: false, error: '' });
-        this.scanNote.set(t('mydata.otp.uploadAdded'));
-      }
+      for (const line of local.split('\n')) this.addLink(line);
       return;
     }
     try {
@@ -1913,14 +1939,14 @@ export class MyDataPage implements OnInit, OnDestroy {
         body: file,
       });
       const json = (await response.json().catch(() => ({}))) as { text?: string };
-      const f = this.otpForm();
-      if (!response.ok || !json.text || !f) {
+      if (!response.ok || !json.text) {
+        this.scanError.set(true);
         this.scanNote.set(t('mydata.otp.uploadFailed'));
         return;
       }
-      this.otpForm.set({ ...f, paste: f.paste.trim() ? `${f.paste.trim()}\n${json.text}` : json.text, invalid: false, error: '' });
-      this.scanNote.set(t('mydata.otp.uploadAdded'));
+      this.addLink(json.text);
     } catch {
+      this.scanError.set(true);
       this.scanNote.set(t('mydata.otp.uploadFailed'));
     }
   }
@@ -1940,7 +1966,23 @@ export class MyDataPage implements OnInit, OnDestroy {
     const f = this.otpForm();
     const key = this.key();
     if (!f || !key) return;
-    const reads = f.paste.split('\n').map((line) => line.trim()).filter((line) => line !== '').flatMap((line) => readSetups(line));
+    const lines = [...new Set(f.paste.split('\n').map((line) => line.trim()).filter((line) => line !== ''))];
+    // A Google export spans several QR codes. Every code of an export has to be read before any of it is saved.
+    const batches = new Map<number, { size: number; indexes: Set<number> }>();
+    for (const line of lines) {
+      const b = migrationBatch(line);
+      if (!b) continue;
+      const entry = batches.get(b.id) ?? { size: b.size, indexes: new Set<number>() };
+      entry.indexes.add(b.index);
+      batches.set(b.id, entry);
+    }
+    const incomplete = [...batches.values()].find((entry) => entry.indexes.size < entry.size);
+    if (incomplete) {
+      this.otpForm.set({ ...f, invalid: true, error: t('mydata.otp.batchMissing', { have: incomplete.indexes.size, need: incomplete.size }) });
+      setTimeout(() => document.getElementById('otp-paste')?.focus());
+      return;
+    }
+    const reads = lines.flatMap((line) => readSetups(line));
     const bad = reads.find((r) => !r.ok);
     if (bad && !bad.ok) {
       this.otpForm.set({ ...f, invalid: true, error: t(`mydata.otp.${bad.key}`, { p: bad.p ?? 0, n: bad.n ?? 0, a: bad.a ?? '' }) });

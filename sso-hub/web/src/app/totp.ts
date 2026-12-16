@@ -185,6 +185,31 @@ function protoFields(bytes: Uint8Array): { field: number; value: number | Uint8A
   return out;
 }
 
+/**
+ * Which QR code of a Google export this link is: its batch id, its position and how many codes the export has. Null
+ * when the link does not say (a single link, or one that cannot be read).
+ */
+export function migrationBatch(text: string): { id: number; index: number; size: number } | null {
+  const link = text.trim();
+  if (!/^otpauth-migration:/i.test(link)) return null;
+  try {
+    const data = new URL(link).searchParams.get('data');
+    if (data === null || data.trim() === '') return null;
+    const bytes = Uint8Array.from(atob(data.trim().replace(/ /g, '+')), (c) => c.charCodeAt(0));
+    const parts = protoFields(bytes);
+    const number = (field: number): number | null => {
+      const value = parts.find((part) => part.field === field)?.value;
+      return typeof value === 'number' ? value : null;
+    };
+    const size = number(3);
+    const index = number(4);
+    if (size === null || index === null) return null;
+    return { id: number(5) ?? 0, index, size };
+  } catch {
+    return null;
+  }
+}
+
 const MIGRATION_ALGORITHMS: Record<number, Algorithm | 'MD5'> = { 0: 'SHA1', 1: 'SHA1', 2: 'SHA256', 3: 'SHA512', 4: 'MD5' };
 
 /**
