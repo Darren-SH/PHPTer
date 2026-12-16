@@ -17,8 +17,7 @@ import { renderMarkdown } from './my-data-md';
 import { generateStandaloneSecret, standaloneKeyWords, standaloneSecretFromWords } from './standalone-backup-key';
 import { generatePassword, PASSWORD_MAX, PASSWORD_MIN } from './password-gen';
 import { barcodeSupported, QrScanner, startQrScan } from './qr-scan';
-import { BrowserMultiFormatReader } from '@zxing/browser';
-import { BarcodeFormat, DecodeHintType } from '@zxing/library';
+import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
 import { generateKey, importPrivateKey, KEY_TYPES, KeyType } from './sshkey-crypto';
 import { ViewerService } from './viewer';
 import {
@@ -69,20 +68,22 @@ const enc = new TextEncoder();
 const dec = new TextDecoder();
 
 /** My Data: folders, text and Markdown files, other files, passwords and SSH keys in one encrypted vault. */
-/** Reads a QR code from a picture in the browser, at full resolution, with ZXing's harder search. Null when none is found. */
+/** Reads QR codes from a picture in the browser, with ZXing-C++ (WebAssembly) and its harder search. Null when none is found. */
+let zxingReady = false;
+
 async function decodeLocally(file: File): Promise<string | null> {
-  const hints = new Map<DecodeHintType, unknown>([
-    [DecodeHintType.TRY_HARDER, true],
-    [DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.QR_CODE]],
-  ]);
-  const reader = new BrowserMultiFormatReader(hints as never);
-  const url = URL.createObjectURL(file);
   try {
-    return (await reader.decodeFromImageUrl(url)).getText();
+    if (!zxingReady) {
+      // The reader's .wasm is served from this site, beside the app, so the hub's content policy allows it.
+      const wasm = new URL('zxing_reader.wasm', document.baseURI).href;
+      prepareZXingModule({ overrides: { locateFile: (path: string, prefix: string) => (path.endsWith('.wasm') ? wasm : prefix + path) } });
+      zxingReady = true;
+    }
+    const results = await readBarcodes(file, { tryHarder: true, formats: ['QRCode'] });
+    const texts = results.map((r) => r.text).filter((text) => text !== '');
+    return texts.length > 0 ? texts.join('\n') : null;
   } catch {
     return null;
-  } finally {
-    URL.revokeObjectURL(url);
   }
 }
 

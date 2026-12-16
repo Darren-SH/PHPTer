@@ -74,7 +74,7 @@ final class App
         };
     }
 
-    private const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    private const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "
         . "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
     private const MIME = [

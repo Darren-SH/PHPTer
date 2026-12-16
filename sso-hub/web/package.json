@@ -22,7 +22,8 @@
     "@zxing/library": "^0.21.3",
     "qrcode": "^1.5.4",
     "rxjs": "~7.8.0",
-    "tslib": "^2.3.0"
+    "tslib": "^2.3.0",
+    "zxing-wasm": "^3.1.9"
   },
   "devDependencies": {
     "@angular/build": "^22.3.1",
