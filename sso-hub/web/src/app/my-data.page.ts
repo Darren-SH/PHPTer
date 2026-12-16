@@ -526,7 +526,7 @@ async function decodeLocally(file: File): Promise<{ text: string | null; error: 
             @if (scanError()) {
               <p class="message" role="alert">{{ scanNote() }}</p>
               @if (viewer.viewer()?.isAdmin && scanDebug()) {
-                <p class="hint" data-testid="otp-debug">Admin detail: {{ scanDebug() }}</p>
+                <p class="message" role="alert" data-testid="otp-debug">{{ scanDebug() }}</p>
               }
             } @else {
               <p class="hint" role="status">{{ scanNote() }}</p>
