@@ -71,7 +71,7 @@ const dec = new TextDecoder();
 /** Reads QR codes from a picture in the browser, with ZXing-C++ (WebAssembly) and its harder search. Null when none is found. */
 let zxingReady = false;
 
-async function decodeLocally(file: File): Promise<string | null> {
+async function decodeLocally(file: File): Promise<{ text: string | null; error: string }> {
   try {
     if (!zxingReady) {
       // The reader's .wasm is served from this site, beside the app, so the hub's content policy allows it.
@@ -81,9 +81,9 @@ async function decodeLocally(file: File): Promise<string | null> {
     }
     const results = await readBarcodes(file, { tryHarder: true, formats: ['QRCode'] });
     const texts = results.map((r) => r.text).filter((text) => text !== '');
-    return texts.length > 0 ? texts.join('\n') : null;
-  } catch {
-    return null;
+    return { text: texts.length > 0 ? texts.join('\n') : null, error: texts.length > 0 ? '' : 'browser: no QR code found' };
+  } catch (err) {
+    return { text: null, error: `browser: ${err instanceof Error ? err.message : String(err)}` };
   }
 }
 
@@ -525,6 +525,9 @@ async function decodeLocally(file: File): Promise<string | null> {
             <p class="row"><label>{{ 'mydata.otp.uploadButton' | t }} <input type="file" accept="image/*" (change)="onQrPicture($event)"></label></p>
             @if (scanError()) {
               <p class="message" role="alert">{{ scanNote() }}</p>
+              @if (viewer.viewer()?.isAdmin && scanDebug()) {
+                <p class="hint" data-testid="otp-debug">Admin detail: {{ scanDebug() }}</p>
+              }
             } @else {
               <p class="hint" role="status">{{ scanNote() }}</p>
             }
@@ -719,6 +722,8 @@ export class MyDataPage implements OnInit, OnDestroy {
   readonly scanning = signal(false);
   readonly scanNote = signal('');
   readonly scanError = signal(false);
+  /** Why the last picture read failed. Shown to admins only; display only. */
+  readonly scanDebug = signal('');
   private qrScanner: QrScanner | null = null;
 
   private readonly api = inject(HubApi);
@@ -1893,6 +1898,7 @@ export class MyDataPage implements OnInit, OnDestroy {
   private clearScanStatus(): void {
     this.scanNote.set('');
     this.scanError.set(false);
+    this.scanDebug.set('');
     const f = this.otpForm();
     if (f && f.error) this.otpForm.set({ ...f, error: '', invalid: false });
   }
@@ -1927,10 +1933,11 @@ export class MyDataPage implements OnInit, OnDestroy {
     if (!file) return;
     this.clearScanStatus();
     const local = await decodeLocally(file);
-    if (local) {
-      for (const line of local.split('\n')) this.addLink(line);
+    if (local.text) {
+      for (const line of local.text.split('\n')) this.addLink(line);
       return;
     }
+    const reasons = [local.error];
     try {
       const response = await fetch('qr-decode', {
         method: 'POST',
@@ -1938,14 +1945,18 @@ export class MyDataPage implements OnInit, OnDestroy {
         headers: { 'content-type': file.type || 'application/octet-stream', 'x-phpter-csrf': '1' },
         body: file,
       });
-      const json = (await response.json().catch(() => ({}))) as { text?: string };
+      const json = (await response.json().catch(() => ({}))) as { text?: string; error?: string; code?: string };
       if (!response.ok || !json.text) {
+        reasons.push(`hub: HTTP ${response.status} ${json.code ?? ''} ${json.error ?? 'no text returned'}`.trim());
+        this.scanDebug.set(reasons.join(' | '));
         this.scanError.set(true);
         this.scanNote.set(t('mydata.otp.uploadFailed'));
         return;
       }
       this.addLink(json.text);
-    } catch {
+    } catch (err) {
+      reasons.push(`hub: ${err instanceof Error ? err.message : String(err)}`);
+      this.scanDebug.set(reasons.join(' | '));
       this.scanError.set(true);
       this.scanNote.set(t('mydata.otp.uploadFailed'));
     }
