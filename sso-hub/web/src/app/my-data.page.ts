@@ -81,9 +81,9 @@ async function decodeLocally(file: File): Promise<{ text: string | null; error: 
     }
     const results = await readBarcodes(file, { tryHarder: true, formats: ['QRCode'] });
     const texts = results.map((r) => r.text).filter((text) => text !== '');
-    return { text: texts.length > 0 ? texts.join('\n') : null, error: texts.length > 0 ? '' : 'browser: no QR code found' };
+    return { text: texts.length > 0 ? texts.join('\n') : null, error: texts.length > 0 ? '' : 'no QR code found in the picture' };
   } catch (err) {
-    return { text: null, error: `browser: ${err instanceof Error ? err.message : String(err)}` };
+    return { text: null, error: err instanceof Error ? err.message : String(err) };
   }
 }
 
@@ -526,7 +526,7 @@ async function decodeLocally(file: File): Promise<{ text: string | null; error: 
             @if (scanError()) {
               <p class="message" role="alert">{{ scanNote() }}</p>
               @if (viewer.viewer()?.isAdmin && scanDebug()) {
-                <p class="message" role="alert" data-testid="otp-debug">{{ scanDebug() }}</p>
+                <p class="message" role="alert" data-testid="otp-debug" style="white-space: pre-line">{{ scanDebug() }}</p>
               }
             } @else {
               <p class="hint" role="status">{{ scanNote() }}</p>
@@ -1947,16 +1947,16 @@ export class MyDataPage implements OnInit, OnDestroy {
       });
       const json = (await response.json().catch(() => ({}))) as { text?: string; error?: string; code?: string };
       if (!response.ok || !json.text) {
-        reasons.push(`hub: HTTP ${response.status} ${json.code ?? ''} ${json.error ?? 'no text returned'}`.trim());
-        this.scanDebug.set(reasons.join(' | '));
+        reasons.push(json.error ?? `HTTP ${response.status}`);
+        this.scanDebug.set(reasons.join('\n'));
         this.scanError.set(true);
         this.scanNote.set(t('mydata.otp.uploadFailed'));
         return;
       }
       this.addLink(json.text);
     } catch (err) {
-      reasons.push(`hub: ${err instanceof Error ? err.message : String(err)}`);
-      this.scanDebug.set(reasons.join(' | '));
+      reasons.push(err instanceof Error ? err.message : String(err));
+      this.scanDebug.set(reasons.join('\n'));
       this.scanError.set(true);
       this.scanNote.set(t('mydata.otp.uploadFailed'));
     }
