@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace PHPTer\SsoHub\Http;
 
 use GraphQL\Error\Error;
+use Zxing\QrReader;
 use GraphQL\GraphQL;
 use PHPTer\SsoHub\Auth\RateLimiter;
 use PHPTer\SsoHub\Backup\BackupService;
@@ -46,6 +47,7 @@ use Slim\Psr7\Stream;
 final class App
 {
     public const CSRF_HEADER = 'x-phpter-csrf';
+    private const MAX_QR_IMAGE_BYTES = 4_194_304;
     private const MAX_BODY_BYTES = 65536;
 
     /**
@@ -250,6 +252,33 @@ final class App
                 return self::json(new Psr7Response(), ['error' => $e->getMessage(), 'code' => 'SERVER_ERROR'], 500);
             }
         };
+        // Reads a QR code from a picture for the vault's authenticator import. Only a signed-in user can use it.
+        $app->post('/qr-decode', function (Request $request) use ($sessions, $cookieName) {
+            if ($request->getHeaderLine(self::CSRF_HEADER) !== '1') {
+                return self::json(new Psr7Response(), ['error' => 'missing CSRF header', 'code' => 'FORBIDDEN'], 403);
+            }
+            if ($sessions->userIdFor($request->getCookieParams()[$cookieName] ?? null) === null) {
+                return self::json(new Psr7Response(), ['error' => 'sign in first', 'code' => 'UNAUTHENTICATED'], 401);
+            }
+            $raw = (string) $request->getBody();
+            if ($raw === '' || strlen($raw) > self::MAX_QR_IMAGE_BYTES) {
+                return self::json(new Psr7Response(), ['error' => 'picture is empty or too large', 'code' => 'BAD_REQUEST'], 413);
+            }
+            $type = (new \finfo(FILEINFO_MIME_TYPE))->buffer($raw);
+            if (!in_array($type, ['image/png', 'image/jpeg', 'image/gif', 'image/webp'], true)) {
+                return self::json(new Psr7Response(), ['error' => 'use a PNG, JPEG, GIF or WebP picture', 'code' => 'BAD_REQUEST'], 415);
+            }
+            try {
+                $text = (new QrReader($raw, QrReader::SOURCE_TYPE_BLOB))->text();
+            } catch (\Throwable) {
+                $text = false;
+            }
+            if (!is_string($text) || $text === '') {
+                return self::json(new Psr7Response(), ['error' => 'no QR code found in the picture', 'code' => 'NOT_FOUND'], 422);
+            }
+
+            return self::json(new Psr7Response(), ['text' => $text], 200);
+        });
         $app->post('/backups', fn (Request $request) => $backupRoute($request, function () use ($backups) {
             return self::json(new Psr7Response(), ['id' => $backups->create(), 'partBytes' => $backups->partBytes()], 200);
         }));
