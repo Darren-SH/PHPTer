@@ -16,6 +16,7 @@ import {
 import { renderMarkdown } from './my-data-md';
 import { generateStandaloneSecret, standaloneKeyWords, standaloneSecretFromWords } from './standalone-backup-key';
 import { generatePassword, PASSWORD_MAX, PASSWORD_MIN } from './password-gen';
+import { barcodeSupported, QrScanner, startQrScan } from './qr-scan';
 import { generateKey, importPrivateKey, KEY_TYPES, KeyType } from './sshkey-crypto';
 import { ViewerService } from './viewer';
 import {
@@ -497,6 +498,11 @@ const dec = new TextDecoder();
                         [attr.aria-invalid]="f.invalid ? 'true' : null" [attr.aria-describedby]="f.invalid ? 'otp-paste-hint otp-error' : 'otp-paste-hint'"
                         [value]="f.paste" (input)="otpField('paste', val($event))"></textarea>
             </label>
+            @if (scanSupported) {
+              <p class="row"><button type="button" class="secondary" (click)="scanning() ? stopOtpScan() : startOtpScan()">{{ (scanning() ? 'mydata.otp.scanStop' : 'mydata.otp.scanButton') | t }}</button></p>
+              <video id="otp-scan-video" class="scan-video" playsinline muted [hidden]="!scanning()"></video>
+              <p class="hint" role="status">{{ scanNote() }}</p>
+            }
             <label>{{ 'mydata.otp.nameLabel' | t }}
               <input name="name" maxlength="200" [value]="f.name" (input)="otpField('name', val($event))">
             </label>
@@ -576,6 +582,7 @@ const dec = new TextDecoder();
     .mute { color: var(--mute); }
     .message { color: var(--danger); }
     .hint { color: var(--mute); font-size: .9rem; }
+    .scan-video { width: 100%; max-width: 320px; border-radius: 8px; background: #000; }
     .spacer { flex: 1; }
     button, .menu-item { font: inherit; min-height: 44px; min-width: 44px; padding: 6px 12px; border: 1px solid var(--line); background: var(--win); color: var(--ink); border-radius: 8px; cursor: pointer; }
     button:disabled { opacity: .5; cursor: default; }
@@ -684,6 +691,11 @@ const dec = new TextDecoder();
   `],
 })
 export class MyDataPage implements OnInit, OnDestroy {
+  readonly scanSupported = barcodeSupported();
+  readonly scanning = signal(false);
+  readonly scanNote = signal('');
+  private qrScanner: QrScanner | null = null;
+
   private readonly api = inject(HubApi);
   readonly viewer = inject(ViewerService);
   readonly nfc = nfcSupported();
@@ -834,6 +846,7 @@ export class MyDataPage implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.stopOtpScan();
     document.removeEventListener('pointerdown', this.onActivity);
     document.removeEventListener('keydown', this.onActivity);
     document.removeEventListener('visibilitychange', this.onVisibility);
@@ -1813,6 +1826,7 @@ export class MyDataPage implements OnInit, OnDestroy {
   }
 
   closeOtpForm(): void {
+    this.stopOtpScan();
     this.otpForm.set(null);
     this.restoreFocus();
   }
@@ -1833,6 +1847,34 @@ export class MyDataPage implements OnInit, OnDestroy {
     this.otpForm.set(next);
   }
 
+  /** Reads Google Authenticator export QR codes from the camera. Each code adds one line to the paste box. */
+  async startOtpScan(): Promise<void> {
+    const video = document.getElementById('otp-scan-video') as HTMLVideoElement | null;
+    if (!video || this.qrScanner) return;
+    const seen = new Set<string>();
+    this.scanning.set(true);
+    this.scanNote.set('');
+    try {
+      this.qrScanner = await startQrScan(video, (text) => {
+        if (!/^otpauth(-migration)?:/i.test(text) || seen.has(text)) return;
+        seen.add(text);
+        const f = this.otpForm();
+        if (!f) return;
+        this.otpForm.set({ ...f, paste: f.paste.trim() ? `${f.paste.trim()}\n${text}` : text, invalid: false, error: '' });
+        this.scanNote.set(t('mydata.otp.scanCount', { n: seen.size }));
+      });
+    } catch {
+      this.stopOtpScan();
+      this.scanNote.set(t('mydata.otp.scanDenied'));
+    }
+  }
+
+  stopOtpScan(): void {
+    this.qrScanner?.stop();
+    this.qrScanner = null;
+    this.scanning.set(false);
+  }
+
   /**
    * Validates on submit only. The secret is never echoed back in a message. One setup is saved with the name and issuer
    * typed; a Google export can hold several codes, and each one is saved under its own name.
@@ -1842,7 +1884,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     const f = this.otpForm();
     const key = this.key();
     if (!f || !key) return;
-    const reads = readSetups(f.paste);
+    const reads = f.paste.split('\n').map((line) => line.trim()).filter((line) => line !== '').flatMap((line) => readSetups(line));
     const bad = reads.find((r) => !r.ok);
     if (bad && !bad.ok) {
       this.otpForm.set({ ...f, invalid: true, error: t(`mydata.otp.${bad.key}`, { p: bad.p ?? 0, n: bad.n ?? 0, a: bad.a ?? '' }) });
@@ -1867,6 +1909,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     this.busy.set(true);
     try {
       for (const value of values) await this.storePassword(key, value, this.currentParent());
+      this.stopOtpScan();
       this.otpForm.set(null);
       this.restoreFocus();
       this.message.set(values.length === 1 ? t('mydata.otp.saved') : t('mydata.otp.savedMany', { n: values.length }));
