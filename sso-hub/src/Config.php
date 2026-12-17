@@ -31,6 +31,7 @@ final class Config
         public readonly string $logSink = 'file',
         public readonly string $logPath = __DIR__ . '/../var/log/hub.log',
         public readonly string $logIdent = 'phpter-hub',
+        public readonly string $defaultFoldersFile = __DIR__ . '/../var/default-folders.json',
     ) {
         if (!preg_match('#\Ahttps?://[^/?\#]+(/[^?\#]*[^/?\#])?\z#', $hubOrigin)) {
             throw new InvalidArgumentException('HUB_ORIGIN must be https://host or https://host/base-path, with no trailing slash');
@@ -106,6 +107,7 @@ final class Config
             logSink: self::env('LOG_SINK', 'file'),
             logPath: self::raw('LOG_PATH') ?: dirname(__DIR__) . '/var/log/hub.log',
             logIdent: self::env('LOG_IDENT', 'phpter-hub'),
+            defaultFoldersFile: self::raw('DEFAULT_FOLDERS_FILE') ?: dirname(__DIR__) . '/var/default-folders.json',
         );
     }
 

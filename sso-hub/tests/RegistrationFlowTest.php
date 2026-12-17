@@ -201,4 +201,24 @@ final class RegistrationFlowTest extends DbTestCase
             self::assertSame('FLOW_EXPIRED', $e->getExtensions()['code']);
         }
     }
+
+    public function testDefaultFoldersWaitForTheNewAccountUntilTheyAreMarkedApplied(): void
+    {
+        $folders = [['name' => 'Logins', 'contains' => 'password'], ['name' => 'Notes', 'contains' => 'md']];
+        $url = $this->flow->createInvite('site1', 'withfolders', $folders)['registrationUrl'];
+        $token = substr($url, strrpos($url, '/') + 1);
+        $done = $this->flow->complete($token, ['formatVersion' => 1, 'keyId' => 'a7', 'secret' => random_bytes(591)], 'NTAG216');
+
+        self::assertSame($folders, $this->flow->pendingDefaults($done['userId']));
+        $this->flow->markDefaultsApplied($done['userId']);
+        self::assertSame([], $this->flow->pendingDefaults($done['userId']));
+    }
+
+    public function testAnInviteWithoutFoldersLeavesNothingPending(): void
+    {
+        [$token, $proof] = $this->invite('nofolders');
+        $done = $this->flow->complete($token, $proof, 'NTAG216');
+
+        self::assertSame([], $this->flow->pendingDefaults($done['userId']));
+    }
 }

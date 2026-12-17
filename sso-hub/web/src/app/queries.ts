@@ -87,7 +87,11 @@ export const SAVE_VAULT_ENTRY = `mutation($id: ID, $parentId: ID, $iv: String!, 
 export const MOVE_VAULT_ENTRY = `mutation($id: ID!, $parentId: ID) { moveVaultEntry(id: $id, parentId: $parentId) }`;
 export const DELETE_VAULT_ENTRY = `mutation($id: ID!) { deleteVaultEntry(id: $id) }`;
 
-export const CREATE_HUB_INVITE = `mutation($username: String!) { createHubInvite(username: $username) { registrationUrl expiresAt } }`;
+export const CREATE_HUB_INVITE = `mutation($username: String!, $defaultFolders: [String!]) { createHubInvite(username: $username, defaultFolders: $defaultFolders) { registrationUrl expiresAt } }`;
+export const ADMIN_DEFAULT_FOLDERS = `query { adminDefaultFolders { name contains } }`;
+export const SAVE_DEFAULT_FOLDERS = `mutation($folders: [DefaultFolderInput!]!) { saveDefaultFolders(folders: $folders) { name contains } }`;
+export const PENDING_DEFAULT_FOLDERS = `query { pendingDefaultFolders { name contains } }`;
+export const MARK_DEFAULT_FOLDERS_APPLIED = `mutation { markDefaultFoldersApplied }`;
 
 export const START_PROXY_TAP = `mutation($purpose: String!) { startProxyTap(purpose: $purpose) }`;
 export const PROXY_TAP_RESULT = `query($id: ID!) { proxyTapResult(id: $id) }`;

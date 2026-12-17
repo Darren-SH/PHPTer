@@ -6,6 +6,7 @@ import { AdminBackupPage } from './admin-backup.page';
 import { AdminRestorePage } from './admin-restore.page';
 import { AdminInvitePage } from './admin-invite.page';
 import { AdminKeysPage } from './admin-keys.page';
+import { AdminDefaultsPage } from './admin-defaults.page';
 import { AdminLogsAppPage, AdminLogsPage } from './admin-logs.page';
 import { ProxyTapPage } from './proxy-tap.page';
 import { TagBackupPage } from './tag-backup.page';
@@ -26,6 +27,7 @@ export const routes: Routes = [
   { path: 'admin/restore', component: AdminRestorePage },
   { path: 'admin/invite', component: AdminInvitePage },
   { path: 'admin/keys', component: AdminKeysPage },
+  { path: 'admin/defaults', component: AdminDefaultsPage },
   { path: 'admin/logs', component: AdminLogsPage },
   { path: 'admin/logs/:app', component: AdminLogsAppPage },
   { path: 'p/:id', component: ProxyTapPage },

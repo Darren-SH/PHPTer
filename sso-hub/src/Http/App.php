@@ -26,6 +26,7 @@ use PHPTer\SsoHub\Flow\QrFlow;
 use PHPTer\SsoHub\Flow\RegistrationFlow;
 use PHPTer\SsoHub\Flow\SiteFlow;
 use PHPTer\SsoHub\Graphql\RequestContext;
+use PHPTer\SsoHub\Admin\DefaultFolders;
 use PHPTer\SsoHub\Graphql\Schema;
 use PHPTer\SsoHub\Support\Clock;
 use PHPTer\SsoHub\Support\Lang;
@@ -109,7 +110,8 @@ final class App
         $disableIntrospection->setEnabled($config->introspection ? 0 : DisableIntrospection::ENABLED);
         $proxy = new ProxyTapFlow($pdo, $clock, $login, $limiter);
         $preload = new PreloadFlow($pdo, $clock, $config->peppers);
-        $schema = (new Schema($pdo, $sessions, $login, $tagUrl, $clock, $sites, $qr, $limiter, $registration, $proxy, $preload))->build();
+        $defaultFolders = new DefaultFolders($config->defaultFoldersFile);
+        $schema = (new Schema($pdo, $sessions, $login, $tagUrl, $clock, $sites, $qr, $limiter, $registration, $proxy, $preload, $defaultFolders))->build();
 
         $cookieName = $config->secureCookies ? '__Host-' . $config->cookieName : $config->cookieName;
         // The "waiting for a tag" cookie (SignInExpectation): short-lived, same host, same rules as the session cookie.

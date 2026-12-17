@@ -32,6 +32,38 @@ h1 {
   margin: 0 0 1rem;
 }
 
+/* Vault: password strength meter and the folder filter (used by My Data). */
+.filterbar { padding: 6px 12px; border-bottom: 1px solid var(--line); }
+.filterbar .filter-label { display: block; font-size: 13px; color: var(--mute); }
+.filterbar input[type=search] { display: block; width: 100%; max-width: 360px; box-sizing: border-box; margin-top: 2px; }
+.strength { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 14px; min-height: 24px; }
+.strength:empty, .strength[data-level="0"] { display: none; }
+.strength .meter { display: inline-block; width: 140px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.strength .meter > span { display: block; height: 100%; width: 0; transition: width .15s; }
+.strength[data-level="1"] .meter > span { width: 25%; background: #c62828; }
+.strength[data-level="2"] .meter > span { width: 50%; background: #ef6c00; }
+.strength[data-level="3"] .meter > span { width: 75%; background: #2e7d32; }
+.strength[data-level="4"] .meter > span { width: 100%; background: #1b5e20; }
+
+/* My Data: file and folder icons. The sprite is hidden; icons are drawn with <use>. */
+.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+.ico { width: 18px; height: 18px; flex: none; vertical-align: -4px; margin-right: 8px; color: var(--mute); }
+.ico.folder { color: #c98a10; }
+@media (prefers-color-scheme: dark) { .ico.folder { color: #e8b04a; } }
+.files td:first-of-type + td svg.ico { margin-left: 0; }
+
+/* My Data: list and tile views. */
+.view-switch { display: inline-flex; gap: 4px; margin-bottom: 6px; }
+.view-switch button[aria-pressed=true] { font-weight: 700; border-color: var(--accent); }
+.tiles { list-style: none; margin: 0; padding: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+.tile-wrap { position: relative; }
+.tile-wrap .tile-check { position: absolute; top: 4px; left: 4px; margin: 0; }
+.tile { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 6px; border: 1px solid transparent; border-radius: 8px; background: none; color: inherit; cursor: pointer; font: inherit; }
+.tile[aria-selected=true] { background: var(--sel); border-color: var(--line); }
+.tile:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+.tile .ico { width: 44px; height: 44px; margin: 0; }
+.tile-name { overflow-wrap: anywhere; text-align: center; font-size: 14px; }
+
 /* Vault dialogs: the backdrop covers the page; the dialog sits in its middle. */
 .backdrop { position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; padding: 12px; background: #0007; overflow: auto; }
 .scan-video { width: 100%; max-width: 480px; border-radius: 8px; }
