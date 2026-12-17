@@ -5,8 +5,7 @@ import { NfcCancelled, nfcSupported, readTagUrl } from './nfc';
 import {
   DELETE_MY_DATA_ITEM, DELETE_SSH_KEY, DELETE_VAULT_ENTRY, MOVE_MY_DATA_ITEM, MOVE_SSH_KEY, MOVE_VAULT_ENTRY,
   MARK_DEFAULT_FOLDERS_APPLIED, PENDING_DEFAULT_FOLDERS, MY_DATA_BODY, MY_DATA_LIST, SAVE_MY_DATA_ITEM, SAVE_SSH_KEY, SAVE_VAULT_ENTRY, SET_VAULT_CHECK, SSH_KEYS,
-  VAULT_CHECK, VAULT_ENTRIES,
-} from './queries';
+  VAULT_CHECK, VAULT_ENTRIES, DECLARE_ITEM_TYPE } from './queries';
 import { proofFromTagUrl } from './tag-proof';
 import { ProxyQr, requestKeyByPhone } from './proxy-tap';
 import { keyFromRaw } from './tag-keys';
@@ -31,13 +30,13 @@ import { codeAt, encodeMigration, groupDigits, readSetup, readSetups, secondsLef
 type Cipher = { iv: string; ct: string };
 /** A file's name, note, size and type are sealed together. */
 interface FileSealed { name: string; note: string; size: number; type: 'txt' | 'md' | 'other'; contains?: Contains }
-interface Row { id: string; parentId: string | null; kind: 'folder' | 'file'; metaIv: string; metaCt: string; createdAt: number; updatedAt: number }
+interface Row { id: string; parentId: string | null; kind: 'folder' | 'file'; metaIv: string; metaCt: string; createdAt: number; updatedAt: number; contains?: string | null; fileType?: string | null }
 interface Entry extends Row { name: string; note: string; size: number; type: FileSealed['type'] | 'folder'; ok: boolean; contains: Contains }
 interface Secret { title: string; username: string; password: string; notes: string }
 /** An authenticator item: the setup values, sealed with the same key as the rest of My Data. */
 interface OtpSecret extends OtpSettings { type: 'otp'; title: string; issuer: string; account: string; secret: string }
 interface PwRow {
-  apiKey?: boolean; expiresOn?: string | null; id: string; parentId: string | null; secret: Secret | null; otp: OtpSecret | null }
+  apiKey?: boolean; expiresOn?: string | null; itemType?: string; id: string; parentId: string | null; secret: Secret | null; otp: OtpSecret | null }
 interface SshSealed { privateKey: string; notes: string }
 interface KeyRow { id: string; parentId: string | null; name: string; publicKey: string; iv: string; ct: string; sealed: SshSealed | null }
 type ItemKind = 'folder' | 'file' | 'password' | 'ssh' | 'otp';
@@ -1081,7 +1080,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     for (const f of pending) {
       const contains = parseContains(f.contains);
       const meta = await encryptText(key, JSON.stringify({ name: f.name.slice(0, 200), note: '', size: 0, type: 'other', contains } satisfies FileSealed));
-      await this.api.request(SAVE_MY_DATA_ITEM, { parentId: null, kind: 'folder', metaIv: meta.iv, metaCt: meta.ct });
+      await this.api.request(SAVE_MY_DATA_ITEM, { parentId: null, kind: 'folder', metaIv: meta.iv, metaCt: meta.ct, contains });
     }
     await this.api.request(MARK_DEFAULT_FOLDERS_APPLIED);
   }
@@ -1141,6 +1140,7 @@ export class MyDataPage implements OnInit, OnDestroy {
       const data = await this.api.request<{ myDataList: Row[] }>(MY_DATA_LIST, { parentId });
       this.entries.set(await Promise.all(data.myDataList.map((r) => this.decodeEntry(key, r))));
       this.passwords.set(await this.loadPasswords(key));
+      await this.reconcileTypes(data.myDataList);
       this.keys.set(await this.loadKeys());
       this.selected.set(null);
       this.stopOtp();
@@ -1156,15 +1156,15 @@ export class MyDataPage implements OnInit, OnDestroy {
   private async loadPasswords(key: CryptoKey): Promise<PwRow[]> {
     const out: PwRow[] = [];
     for (let offset = 0; offset < 1000; offset += PAGE) {
-      const data = await this.api.request<{ vaultEntries: { total: number; items: { id: string; parentId: string | null; iv: string; ct: string; apiKey: boolean; expiresOn: string | null }[] } }>(
+      const data = await this.api.request<{ vaultEntries: { total: number; items: { id: string; parentId: string | null; iv: string; ct: string; apiKey: boolean; expiresOn: string | null; itemType: string }[] } }>(
         VAULT_ENTRIES, { offset, limit: PAGE },
       );
       for (const item of data.vaultEntries.items) {
         const parentId = item.parentId ?? null;
         try {
           const value = JSON.parse(await decryptText(key, item.iv, item.ct)) as Secret | OtpSecret;
-          if ((value as OtpSecret).type === 'otp') out.push({ id: item.id, parentId, secret: null, otp: value as OtpSecret, apiKey: item.apiKey, expiresOn: item.expiresOn });
-          else out.push({ id: item.id, parentId, secret: value as Secret, otp: null, apiKey: item.apiKey, expiresOn: item.expiresOn });
+          if ((value as OtpSecret).type === 'otp') out.push({ id: item.id, parentId, secret: null, otp: value as OtpSecret, apiKey: item.apiKey, expiresOn: item.expiresOn, itemType: item.itemType });
+          else out.push({ id: item.id, parentId, secret: value as Secret, otp: null, apiKey: item.apiKey, expiresOn: item.expiresOn, itemType: item.itemType });
         } catch {
           out.push({ id: item.id, parentId, secret: null, otp: null });
         }
@@ -1184,6 +1184,34 @@ export class MyDataPage implements OnInit, OnDestroy {
       if (offset + PAGE >= data.sshKeys.total) break;
     }
     return out;
+  }
+
+  /**
+   * Declares to the hub the types the browser has worked out, where the hub has none or a different one. Rows from before
+   * the hub kept types get theirs here. A failed declare is tried again on the next load.
+   */
+  private async reconcileTypes(rows: Row[]): Promise<void> {
+    const declare = async (kind: 'mydata' | 'vault', id: string, itemType: string): Promise<void> => {
+      try {
+        await this.api.request(DECLARE_ITEM_TYPE, { kind, id, itemType });
+      } catch {
+        // Left for the next load.
+      }
+    };
+    for (const r of rows) {
+      const e = this.entries().find((x) => x.id === r.id);
+      if (!e?.ok) continue;
+      if (e.kind === 'folder') {
+        if ((r.contains ?? 'any') !== e.contains) await declare('mydata', r.id, e.contains);
+      } else if ((r.fileType ?? 'other') !== e.type) {
+        await declare('mydata', r.id, e.type);
+      }
+    }
+    for (const p of this.passwords()) {
+      if (!p.itemType || (p.secret === null && p.otp === null)) continue;
+      const wanted = p.otp ? 'otp' : p.apiKey ? 'apikey' : 'password';
+      if (p.itemType !== wanted) await declare('vault', p.id, wanted);
+    }
   }
 
   private async decodeEntry(key: CryptoKey, r: Row): Promise<Entry> {
@@ -1544,7 +1572,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     if (this.refuseIn(this.currentParent(), { kind: 'folder' })) return;
     try {
       const meta = await encryptText(key, JSON.stringify({ name: trimmed, note: '', size: 0, type: 'other', contains } satisfies FileSealed));
-      await this.api.request(SAVE_MY_DATA_ITEM, { parentId: this.currentParent(), kind: 'folder', metaIv: meta.iv, metaCt: meta.ct });
+      await this.api.request(SAVE_MY_DATA_ITEM, { parentId: this.currentParent(), kind: 'folder', metaIv: meta.iv, metaCt: meta.ct, contains });
       await this.load();
     } catch (error) {
       this.message.set(messageFor(error));
@@ -1613,7 +1641,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     try {
       const meta = await encryptText(key, JSON.stringify({ name, note, size: bytes.byteLength, type } satisfies FileSealed));
       const body = await encryptBytes(key, bytes);
-      await this.api.request(SAVE_MY_DATA_ITEM, { id, parentId, kind: 'file', metaIv: meta.iv, metaCt: meta.ct, bodyIv: body.iv, bodyCt: body.ct });
+      await this.api.request(SAVE_MY_DATA_ITEM, { id, parentId, kind: 'file', metaIv: meta.iv, metaCt: meta.ct, bodyIv: body.iv, bodyCt: body.ct, fileType: type });
       done();
       await this.load();
     } catch (error) {
@@ -1690,7 +1718,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     this.busy.set(true);
     try {
       const sealed = await encryptText(key, JSON.stringify({ ...row.otp, title: name } satisfies OtpSecret));
-      await this.api.request(SAVE_VAULT_ENTRY, { id: r.id, iv: sealed.iv, ct: sealed.ct });
+      await this.api.request(SAVE_VAULT_ENTRY, { id: r.id, iv: sealed.iv, ct: sealed.ct, itemType: 'otp' });
       this.otpRename.set(null);
       this.restoreFocus();
       this.message.set(t('mydata.otp.renamed'));
@@ -2033,14 +2061,14 @@ export class MyDataPage implements OnInit, OnDestroy {
     const bytes = await decryptBytes(key, body.myDataBody.iv, body.myDataBody.ct);
     const meta = await encryptText(key, JSON.stringify({ name, note: e.note, size: bytes.byteLength, type: e.type === 'folder' ? 'other' : e.type } satisfies FileSealed));
     const sealed = await encryptBytes(key, bytes);
-    await this.api.request(SAVE_MY_DATA_ITEM, { parentId: parent, kind: 'file', metaIv: meta.iv, metaCt: meta.ct, bodyIv: sealed.iv, bodyCt: sealed.ct });
+    await this.api.request(SAVE_MY_DATA_ITEM, { parentId: parent, kind: 'file', metaIv: meta.iv, metaCt: meta.ct, bodyIv: sealed.iv, bodyCt: sealed.ct, fileType: e.type === 'folder' ? 'other' : e.type });
   }
 
   /** Makes the new folder first, then fills it. Items that cannot be read are skipped, not copied as junk. */
   private async copyFolder(key: CryptoKey, source: Entry, parent: string | null, name: string, budget: { left: number }): Promise<void> {
     if (--budget.left < 0) throw new Error(t('mydata.copyTooMany'));
     const meta = await encryptText(key, JSON.stringify({ name, note: source.note, size: 0, type: 'other', contains: source.contains } satisfies FileSealed));
-    const made = await this.api.request<{ saveMyDataItem: { id: string } }>(SAVE_MY_DATA_ITEM, { parentId: parent, kind: 'folder', metaIv: meta.iv, metaCt: meta.ct });
+    const made = await this.api.request<{ saveMyDataItem: { id: string } }>(SAVE_MY_DATA_ITEM, { parentId: parent, kind: 'folder', metaIv: meta.iv, metaCt: meta.ct, contains: source.contains });
     const newId = made.saveMyDataItem.id;
 
     const data = await this.api.request<{ myDataList: Row[] }>(MY_DATA_LIST, { parentId: source.id });
@@ -2066,7 +2094,10 @@ export class MyDataPage implements OnInit, OnDestroy {
   /** Seals a password or an authenticator item as one vault entry. */
   private async storePassword(key: CryptoKey, value: Secret | OtpSecret, parent: string | null, meta: { apiKey?: boolean; expiresOn?: string | null } = {}): Promise<void> {
     const sealed = await encryptText(key, JSON.stringify(value));
-    await this.api.request(SAVE_VAULT_ENTRY, { parentId: parent, iv: sealed.iv, ct: sealed.ct, apiKey: !!meta.apiKey, expiresOn: meta.expiresOn ?? null });
+    // Every save says what kind of entry it is. The hub refuses a folder that does not take that kind, and a save without a
+    // kind would make it a plain password.
+    const itemType = (value as OtpSecret).type === 'otp' ? 'otp' : meta.apiKey ? 'apikey' : 'password';
+    await this.api.request(SAVE_VAULT_ENTRY, { parentId: parent, iv: sealed.iv, ct: sealed.ct, apiKey: !!meta.apiKey, expiresOn: meta.expiresOn ?? null, itemType });
   }
 
   private async copyKey(key: CryptoKey, k: KeyRow, parent: string | null, name: string): Promise<void> {
@@ -2467,7 +2498,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     this.busy.set(true);
     try {
       const sealed = await encryptText(key, JSON.stringify(pw.secret));
-      await this.api.request(SAVE_VAULT_ENTRY, { id: pw.id || null, parentId: pw.id ? null : this.currentParent(), iv: sealed.iv, ct: sealed.ct, apiKey: !!pw.apiKey, expiresOn: expires });
+      await this.api.request(SAVE_VAULT_ENTRY, { id: pw.id || null, parentId: pw.id ? null : this.currentParent(), iv: sealed.iv, ct: sealed.ct, apiKey: !!pw.apiKey, expiresOn: expires, itemType: pw.apiKey ? 'apikey' : 'password' });
       this.pwEdit.set(null);
       this.message.set(t('vault.saved'));
       await this.load();

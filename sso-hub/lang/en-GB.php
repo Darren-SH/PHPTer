@@ -76,4 +76,6 @@ return [
     'mydata.bodyRequired' => 'A new file needs its contents.',
     'mydata.moveIntoSelf' => 'A folder cannot be moved into itself or one of its own folders.',
     'mydata.notAFolder' => 'That is not a folder.',
+    'mydata.wrongFolder' => 'That kind of item does not go in this folder.',
+    'mydata.typeRules' => 'That is not a type this hub keeps.',
 ];
