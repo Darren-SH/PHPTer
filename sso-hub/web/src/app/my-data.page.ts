@@ -1077,10 +1077,21 @@ export class MyDataPage implements OnInit, OnDestroy {
     const data = await this.api.request<{ pendingDefaultFolders: { name: string; contains: string }[] }>(PENDING_DEFAULT_FOLDERS);
     const pending = data.pendingDefaultFolders ?? [];
     if (pending.length === 0) return;
+    // An earlier run may have stopped part-way, before the hub was told. Folders it already made are not made again.
+    const existing = await this.api.request<{ myDataList: Row[] }>(MY_DATA_LIST, { parentId: null });
+    const names = new Set<string>();
+    for (const r of existing.myDataList) {
+      if (r.kind !== 'folder') continue;
+      const e = await this.decodeEntry(key, r);
+      if (e.ok) names.add(e.name.trim().toLocaleLowerCase());
+    }
     for (const f of pending) {
+      const name = f.name.slice(0, 200);
+      if (names.has(name.trim().toLocaleLowerCase())) continue;
       const contains = parseContains(f.contains);
-      const meta = await encryptText(key, JSON.stringify({ name: f.name.slice(0, 200), note: '', size: 0, type: 'other', contains } satisfies FileSealed));
+      const meta = await encryptText(key, JSON.stringify({ name, note: '', size: 0, type: 'other', contains } satisfies FileSealed));
       await this.api.request(SAVE_MY_DATA_ITEM, { parentId: null, kind: 'folder', metaIv: meta.iv, metaCt: meta.ct, contains });
+      names.add(name.trim().toLocaleLowerCase());
     }
     await this.api.request(MARK_DEFAULT_FOLDERS_APPLIED);
   }
