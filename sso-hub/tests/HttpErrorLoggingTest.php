@@ -70,6 +70,22 @@ final class HttpErrorLoggingTest extends DbTestCase
         self::assertStringStartsWith('tests/', $data['at'] ?? '');
     }
 
+    public function testADatabaseErrorLogsTheDriverTextButNotTheBoundValues(): void
+    {
+        $driver = 'SQLSTATE[HY000]: General error: 10 disk I/O error';
+        $error = new Error('resolver failed', null, null, null, null, new \PDOException($driver . "\nSQL: INSERT INTO login_requests VALUES ('ana@example.org')"));
+
+        $this->run_($error);
+
+        $lines = file($this->dir . '/hub.log', FILE_IGNORE_NEW_LINES);
+        self::assertCount(1, $lines);
+        $data = json_decode($lines[0], true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame('database error: ' . $driver, $data['msg']);
+        self::assertSame(\PDOException::class, $data['exc']);
+        self::assertStringNotContainsString('ana@example.org', $lines[0]);
+        self::assertStringNotContainsString('INSERT', $lines[0]);
+    }
+
     public function testClientSafeErrorsAreNotLoggedAsUnhandled(): void
     {
         $error = new Error('Bad input', null, null, null, null, new AppError('BAD_USER_INPUT', 'Bad input'));

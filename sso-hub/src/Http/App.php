@@ -53,8 +53,9 @@ final class App
 
     /**
      * Logs every unhandled resolver error with the request id before the client sees "Internal server error", and puts
-     * the request id in each error's extensions. The log line carries only the exception class and where it happened,
-     * never its message, which may hold user data.
+     * the request id in each error's extensions. The log line carries the exception class and where it happened. For a
+     * database error (PDOException) it also carries the driver's message, which holds the SQLSTATE and the database's
+     * error text but not the values bound to the query. Other exception messages are never logged, as they may hold user data.
      */
     public static function errorsHandler(Logger $logger, LogStore $store, string $requestId, string $operation, string $projectRoot): callable
     {
@@ -65,8 +66,11 @@ final class App
                     $original = $error->getPrevious() ?? $error;
                     $at = str_replace($projectRoot, '', $original->getFile()) . ':' . $original->getLine();
                     $exc = get_class($original);
-                    $logger->error($operation, 'unhandled error', $requestId, $exc, $at);
-                    $store->add($logger->app(), $requestId, $operation, $exc, $at, 'unhandled error');
+                    $msg = $original instanceof \PDOException
+                        ? 'database error: ' . Logger::clean(strtok($original->getMessage(), "\n") ?: '', 200)
+                        : 'unhandled error';
+                    $logger->error($operation, $msg, $requestId, $exc, $at);
+                    $store->add($logger->app(), $requestId, $operation, $exc, $at, $msg);
                 }
                 $formatted['extensions'] = ($formatted['extensions'] ?? []) + ['requestId' => $requestId];
 
