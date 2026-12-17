@@ -82,6 +82,9 @@ final class SshKeyStore
         if ($id === null && $parentId !== null) {
             $this->requireFolder($userId, $parentId);
         }
+        // An SSH key goes only in a folder that takes SSH keys (or in Home). An update keeps the folder it is in.
+        $folder = $id === null ? $parentId : $this->storedFolder($userId, $id);
+        ItemTypes::assertFits($this->pdo, $userId, $folder, 'ssh', 'ssh');
         if ($id === null) {
             $id = Tokens::random(16);
             $this->pdo->prepare(
@@ -121,6 +124,7 @@ final class SshKeyStore
         }
         if ($parentId !== null) {
             $this->requireFolder($userId, $parentId);
+            ItemTypes::assertFits($this->pdo, $userId, $parentId, 'ssh', 'ssh');
         }
         $this->pdo->prepare('UPDATE ssh_keys SET parent_id = ? WHERE id = ? AND user_id = ?')->execute([$parentId, $id, $userId]);
     }
@@ -135,6 +139,15 @@ final class SshKeyStore
     }
 
     /** The parent must be a folder this user owns. Missing or someone else's folder is refused the same way. */
+    private function storedFolder(string $userId, string $id): ?string
+    {
+        $stmt = $this->pdo->prepare('SELECT parent_id FROM ssh_keys WHERE id = ? AND user_id = ?');
+        $stmt->execute([$id, $userId]);
+        $folder = $stmt->fetchColumn();
+
+        return $folder === false || $folder === null ? null : (string) $folder;
+    }
+
     private function requireFolder(string $userId, string $parentId): void
     {
         $stmt = $this->pdo->prepare('SELECT kind FROM my_data_items WHERE id = ? AND user_id = ?');

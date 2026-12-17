@@ -81,9 +81,9 @@ export const COMPLETE_EXPECTED_SIGN_IN = `mutation($input: TagProofInput!) { com
 export const CONTINUE_WITH_SESSION = `mutation($requestId: ID!) { continueWithSession(requestId: $requestId) { signedIn redirectUrl } }`;
 
 export const VAULT_CHECK = `query { vaultCheck { iv ct } }`;
-export const VAULT_ENTRIES = `query($offset: Int, $limit: Int) { vaultEntries(offset: $offset, limit: $limit) { total items { id parentId iv ct apiKey expiresOn } } }`;
+export const VAULT_ENTRIES = `query($offset: Int, $limit: Int) { vaultEntries(offset: $offset, limit: $limit) { total items { id parentId iv ct apiKey expiresOn itemType } } }`;
 export const SET_VAULT_CHECK = `mutation($iv: String!, $ct: String!) { setVaultCheck(iv: $iv, ct: $ct) }`;
-export const SAVE_VAULT_ENTRY = `mutation($id: ID, $parentId: ID, $iv: String!, $ct: String!, $apiKey: Boolean, $expiresOn: String) { saveVaultEntry(id: $id, parentId: $parentId, iv: $iv, ct: $ct, apiKey: $apiKey, expiresOn: $expiresOn) { id parentId iv ct apiKey expiresOn } }`;
+export const SAVE_VAULT_ENTRY = `mutation($id: ID, $parentId: ID, $iv: String!, $ct: String!, $apiKey: Boolean, $expiresOn: String, $itemType: String) { saveVaultEntry(id: $id, parentId: $parentId, iv: $iv, ct: $ct, apiKey: $apiKey, expiresOn: $expiresOn, itemType: $itemType) { id parentId iv ct apiKey expiresOn itemType } }`;
 export const MOVE_VAULT_ENTRY = `mutation($id: ID!, $parentId: ID) { moveVaultEntry(id: $id, parentId: $parentId) }`;
 export const DELETE_VAULT_ENTRY = `mutation($id: ID!) { deleteVaultEntry(id: $id) }`;
 
@@ -114,9 +114,12 @@ export const SAVE_SSH_KEY = `mutation($id: ID, $parentId: ID, $name: String!, $p
 export const MOVE_SSH_KEY = `mutation($id: ID!, $parentId: ID) { moveSshKey(id: $id, parentId: $parentId) }`;
 export const DELETE_SSH_KEY = `mutation($id: ID!) { deleteSshKey(id: $id) }`;
 
-export const MY_DATA_LIST = `query($parentId: ID) { myDataList(parentId: $parentId) { id parentId kind metaIv metaCt createdAt updatedAt } }`;
+export const MY_DATA_LIST = `query($parentId: ID) { myDataList(parentId: $parentId) { id parentId kind metaIv metaCt createdAt updatedAt contains fileType } }`;
 export const MY_DATA_BODY = `query($id: ID!) { myDataBody(id: $id) { iv ct } }`;
-export const SAVE_MY_DATA_ITEM = `mutation($id: ID, $parentId: ID, $kind: String!, $metaIv: String!, $metaCt: String!, $bodyIv: String, $bodyCt: String) { saveMyDataItem(id: $id, parentId: $parentId, kind: $kind, metaIv: $metaIv, metaCt: $metaCt, bodyIv: $bodyIv, bodyCt: $bodyCt) { id parentId kind metaIv metaCt createdAt updatedAt } }`;
+export const SAVE_MY_DATA_ITEM = `mutation($id: ID, $parentId: ID, $kind: String!, $metaIv: String!, $metaCt: String!, $bodyIv: String, $bodyCt: String, $contains: String, $fileType: String) { saveMyDataItem(id: $id, parentId: $parentId, kind: $kind, metaIv: $metaIv, metaCt: $metaCt, bodyIv: $bodyIv, bodyCt: $bodyCt, contains: $contains, fileType: $fileType) { id parentId kind metaIv metaCt createdAt updatedAt contains fileType } }`;
+
+/** Records the type of an item the hub does not have yet, or has a different one for. kind is vault or mydata. */
+export const DECLARE_ITEM_TYPE = `mutation($kind: String!, $id: ID!, $itemType: String!) { declareItemType(kind: $kind, id: $id, itemType: $itemType) }`;
 export const MOVE_MY_DATA_ITEM = `mutation($id: ID!, $parentId: ID) { moveMyDataItem(id: $id, parentId: $parentId) }`;
 export const DELETE_MY_DATA_ITEM = `mutation($id: ID!) { deleteMyDataItem(id: $id) }`;
 

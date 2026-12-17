@@ -58,7 +58,7 @@ final class VaultStore
         $total = (int) $count->fetchColumn();
 
         $stmt = $this->pdo->prepare(
-            'SELECT id, parent_id, iv, ct, api_key, expires_on FROM vault_entries WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ' . $limit . ' OFFSET ' . $offset
+            'SELECT id, parent_id, iv, ct, api_key, expires_on, item_type FROM vault_entries WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ' . $limit . ' OFFSET ' . $offset
         );
         $stmt->execute([$userId]);
 
@@ -70,6 +70,7 @@ final class VaultStore
                 'iv' => (string) $r['iv'],
                 'ct' => (string) $r['ct'],
                 'apiKey' => (int) $r['api_key'] === 1,
+                'itemType' => (string) $r['item_type'],
                 'expiresOn' => $r['expires_on'] === null ? null : (string) $r['expires_on'],
             ], $stmt->fetchAll()),
         ];
@@ -81,10 +82,29 @@ final class VaultStore
      *
      * @return array{id: string, parentId: ?string, iv: string, ct: string, apiKey: bool, expiresOn: ?string}
      */
-    public function save(string $userId, ?string $id, string $iv, string $ct, ?string $parentId = null, bool $apiKey = false, ?string $expiresOn = null): array
-    {
+    public function save(
+        string $userId,
+        ?string $id,
+        string $iv,
+        string $ct,
+        ?string $parentId = null,
+        bool $apiKey = false,
+        ?string $expiresOn = null,
+        ?string $itemType = null,
+    ): array {
         $this->assertCipher($iv, $ct);
+        // An API key is a type of its own. The flag and the declared type must agree.
+        $type = $itemType ?? ($apiKey ? 'apikey' : 'password');
+        if (!in_array($type, ItemTypes::VAULT_TYPES, true) || ($apiKey && $type !== 'apikey')) {
+            throw new InvalidArgumentException(Lang::t('mydata.typeRules'));
+        }
+        $apiKey = $type === 'apikey';
         $this->assertExpiry($apiKey, $expiresOn);
+        if ($id === null) {
+            ItemTypes::assertFits($this->pdo, $userId, $parentId, 'vault', $type);
+        } else {
+            ItemTypes::assertFits($this->pdo, $userId, $this->storedFolder($userId, $id), 'vault', $type);
+        }
         $now = $this->clock->nowMs();
         if ($id === null && $parentId !== null) {
             $this->requireFolder($userId, $parentId);
@@ -100,11 +120,11 @@ final class VaultStore
             if ($id === null) {
                 $id = Tokens::random(16);
                 $this->pdo->prepare(
-                    'INSERT INTO vault_entries (id, user_id, parent_id, iv, ct, created_at, updated_at, api_key, expires_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-                )->execute([$id, $userId, $parentId, $iv, $ct, $now, $now, $apiKey ? 1 : 0, $expiresOn]);
+                    'INSERT INTO vault_entries (id, user_id, parent_id, iv, ct, created_at, updated_at, api_key, expires_on, item_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                )->execute([$id, $userId, $parentId, $iv, $ct, $now, $now, $apiKey ? 1 : 0, $expiresOn, $type]);
             } else {
-                $update = $this->pdo->prepare('UPDATE vault_entries SET iv = ?, ct = ?, updated_at = ?, api_key = ?, expires_on = ? WHERE id = ? AND user_id = ?');
-                $update->execute([$iv, $ct, $now, $apiKey ? 1 : 0, $expiresOn, $id, $userId]);
+                $update = $this->pdo->prepare('UPDATE vault_entries SET iv = ?, ct = ?, updated_at = ?, api_key = ?, expires_on = ?, item_type = ? WHERE id = ? AND user_id = ?');
+                $update->execute([$iv, $ct, $now, $apiKey ? 1 : 0, $expiresOn, $type, $id, $userId]);
                 if ($update->rowCount() !== 1) {
                     throw new InvalidArgumentException(Lang::t('vault.entryMissing'));
                 }
@@ -129,6 +149,7 @@ final class VaultStore
             'ct' => $ct,
             'apiKey' => $apiKey,
             'expiresOn' => $expiresOn,
+            'itemType' => $type,
         ];
     }
 
@@ -140,6 +161,9 @@ final class VaultStore
         }
         if ($parentId !== null) {
             $this->requireFolder($userId, $parentId);
+        }
+        if ($parentId !== null) {
+            ItemTypes::assertFits($this->pdo, $userId, $parentId, 'vault', $this->storedType($userId, $id));
         }
         $this->pdo->prepare('UPDATE vault_entries SET parent_id = ? WHERE id = ? AND user_id = ?')->execute([$parentId, $id, $userId]);
     }
@@ -202,6 +226,28 @@ final class VaultStore
         if (!preg_match('/\A(\d{4})-(\d{2})-(\d{2})\z/', $expiresOn, $m) || !checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
             throw new InvalidArgumentException('The expiry date must be a date as YYYY-MM-DD.');
         }
+    }
+
+    /** The folder an existing entry sits in, or null for Home or a missing entry (the update reports the missing entry). */
+    private function storedFolder(string $userId, string $id): ?string
+    {
+        $stmt = $this->pdo->prepare('SELECT parent_id FROM vault_entries WHERE id = ? AND user_id = ?');
+        $stmt->execute([$id, $userId]);
+        $folder = $stmt->fetchColumn();
+
+        return $folder === false || $folder === null ? null : (string) $folder;
+    }
+
+    private function storedType(string $userId, string $id): string
+    {
+        $stmt = $this->pdo->prepare('SELECT item_type FROM vault_entries WHERE id = ? AND user_id = ?');
+        $stmt->execute([$id, $userId]);
+        $type = $stmt->fetchColumn();
+        if ($type === false) {
+            throw new InvalidArgumentException(Lang::t('vault.entryMissing'));
+        }
+
+        return (string) $type;
     }
 
     private function assertCipher(string $iv, string $ct): void

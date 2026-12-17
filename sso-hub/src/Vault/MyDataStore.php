@@ -30,14 +30,14 @@ final class MyDataStore
     {
         if ($parentId === null) {
             $stmt = $this->pdo->prepare(
-                'SELECT id, parent_id, kind, meta_iv, meta_ct, created_at, updated_at FROM my_data_items
+                'SELECT id, parent_id, kind, meta_iv, meta_ct, created_at, updated_at, contains, file_type FROM my_data_items
                  WHERE user_id = ? AND parent_id IS NULL ORDER BY kind DESC, id LIMIT ' . self::CHILDREN_MAX
             );
             $stmt->execute([$userId]);
         } else {
             $this->requireFolder($userId, $parentId);
             $stmt = $this->pdo->prepare(
-                'SELECT id, parent_id, kind, meta_iv, meta_ct, created_at, updated_at FROM my_data_items
+                'SELECT id, parent_id, kind, meta_iv, meta_ct, created_at, updated_at, contains, file_type FROM my_data_items
                  WHERE user_id = ? AND parent_id = ? ORDER BY kind DESC, id LIMIT ' . self::CHILDREN_MAX
             );
             $stmt->execute([$userId, $parentId]);
@@ -63,7 +63,7 @@ final class MyDataStore
      * Creates a folder or file, or changes an existing item's sealed name and note (and a file's contents when a body is
      * given). Folders have no body. Moving is a separate call.
      *
-     * @return array{id: string, parentId: ?string, kind: string, metaIv: string, metaCt: string, createdAt: int, updatedAt: int}
+     * @return array{id: string, parentId: ?string, kind: string, metaIv: string, metaCt: string, createdAt: int, updatedAt: int, contains: ?string, fileType: ?string}
      */
     public function save(
         string $userId,
@@ -74,9 +74,17 @@ final class MyDataStore
         string $metaCt,
         ?string $bodyIv,
         ?string $bodyCt,
+        ?string $contains = null,
+        ?string $fileType = null,
     ): array {
         if ($kind !== 'folder' && $kind !== 'file') {
             throw new InvalidArgumentException(Lang::t('mydata.kindRules'));
+        }
+        // A folder's type is fixed at creation; a file's type is set when it is created. Both are plain values.
+        $contains = $kind === 'folder' ? ($contains ?? 'any') : 'any';
+        $fileType = $kind === 'file' ? ($fileType ?? 'other') : 'other';
+        if (!in_array($contains, ItemTypes::CONTAINS, true) || !in_array($fileType, ItemTypes::FILE_TYPES, true)) {
+            throw new InvalidArgumentException(Lang::t('mydata.typeRules'));
         }
         $this->assertCipher($metaIv, $metaCt, 8, 1_000_000);
         if ($kind === 'folder' && ($bodyIv !== null || $bodyCt !== null)) {
@@ -94,12 +102,13 @@ final class MyDataStore
             }
             if ($parentId !== null) {
                 $this->requireFolder($userId, $parentId);
+                ItemTypes::assertFits($this->pdo, $userId, $parentId, $kind, $fileType);
             }
             $id = Tokens::random(16);
             $this->pdo->prepare(
-                'INSERT INTO my_data_items (id, user_id, parent_id, kind, meta_iv, meta_ct, body_iv, body_ct, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-            )->execute([$id, $userId, $parentId, $kind, $metaIv, $metaCt, $bodyIv, $bodyCt, $now, $now]);
+                'INSERT INTO my_data_items (id, user_id, parent_id, kind, meta_iv, meta_ct, body_iv, body_ct, created_at, updated_at, contains, file_type)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            )->execute([$id, $userId, $parentId, $kind, $metaIv, $metaCt, $bodyIv, $bodyCt, $now, $now, $contains, $fileType]);
         } else {
             $current = $this->owned($userId, $id);
             if ((string) $current['kind'] !== $kind) {
@@ -126,6 +135,8 @@ final class MyDataStore
         if ($parentId !== null) {
             $this->requireFolder($userId, $parentId);
             $this->refuseMoveIntoSelf($userId, $id, $parentId);
+            $item = $this->owned($userId, $id);
+            ItemTypes::assertFits($this->pdo, $userId, $parentId, (string) $item['kind'], (string) $item['file_type']);
         }
         $this->pdo->prepare('UPDATE my_data_items SET parent_id = ?, updated_at = ? WHERE id = ? AND user_id = ?')
             ->execute([$parentId, $this->clock->nowMs(), $id, $userId]);
@@ -212,7 +223,7 @@ final class MyDataStore
         }
     }
 
-    /** @param array<string, mixed> $r @return array{id: string, parentId: ?string, kind: string, metaIv: string, metaCt: string, createdAt: int, updatedAt: int} */
+    /** @param array<string, mixed> $r @return array{id: string, parentId: ?string, kind: string, metaIv: string, metaCt: string, createdAt: int, updatedAt: int, contains: ?string, fileType: ?string} */
     private function meta(array $r): array
     {
         return [
@@ -223,6 +234,8 @@ final class MyDataStore
             'metaCt' => (string) $r['meta_ct'],
             'createdAt' => (int) $r['created_at'],
             'updatedAt' => (int) $r['updated_at'],
+            'contains' => (string) $r['kind'] === 'folder' ? (string) $r['contains'] : null,
+            'fileType' => (string) $r['kind'] === 'file' ? (string) $r['file_type'] : null,
         ];
     }
 }

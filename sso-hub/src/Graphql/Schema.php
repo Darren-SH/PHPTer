@@ -30,6 +30,7 @@ use PHPTer\SsoHub\Support\LogStore;
 use PHPTer\SsoHub\Vault\MyDataStore;
 use PHPTer\SsoHub\Vault\SshKeyStore;
 use PHPTer\SsoHub\Vault\VaultStore;
+use PHPTer\SsoHub\Vault\ItemTypes;
 use PDO;
 
 /**
@@ -84,6 +85,7 @@ final class Schema
                 'ct' => Type::nonNull(Type::string()),
                 'apiKey' => Type::nonNull(Type::boolean()),
                 'expiresOn' => Type::string(),
+                'itemType' => Type::string(),
             ],
         ]);
 
@@ -106,6 +108,9 @@ final class Schema
                 // Millisecond times are past the 32-bit range of GraphQL Int, so they are sent as Float (exact to 2^53).
                 'createdAt' => Type::nonNull(Type::float()),
                 'updatedAt' => Type::nonNull(Type::float()),
+                // A folder's contents type, and a file's type. Plain values the hub checks when items are placed.
+                'contains' => Type::string(),
+                'fileType' => Type::string(),
             ],
         ]);
         $myDataBody = new ObjectType([
@@ -858,6 +863,8 @@ final class Schema
                         'metaCt' => Type::nonNull(Type::string()),
                         'bodyIv' => Type::string(),
                         'bodyCt' => Type::string(),
+                        'contains' => Type::string(),
+                        'fileType' => Type::string(),
                     ],
                     'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
                         $userId = $this->requireSession($ctx);
@@ -871,7 +878,23 @@ final class Schema
                             (string) $args['metaCt'],
                             isset($args['bodyIv']) ? (string) $args['bodyIv'] : null,
                             isset($args['bodyCt']) ? (string) $args['bodyCt'] : null,
+                            isset($args['contains']) ? (string) $args['contains'] : null,
+                            isset($args['fileType']) ? (string) $args['fileType'] : null,
                         ));
+                    },
+                ],
+                'declareItemType' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'args' => [
+                        'kind' => Type::nonNull(Type::string()),
+                        'id' => Type::nonNull(Type::id()),
+                        'itemType' => Type::nonNull(Type::string()),
+                    ],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): bool {
+                        $userId = $this->requireSession($ctx);
+                        $this->vaultCall(fn () => ItemTypes::declare($this->pdo, $userId, (string) $args['kind'], (string) $args['id'], (string) $args['itemType']));
+
+                        return true;
                     },
                 ],
                 'moveMyDataItem' => [
@@ -912,6 +935,7 @@ final class Schema
                         'parentId' => Type::id(),
                         'apiKey' => Type::boolean(),
                         'expiresOn' => Type::string(),
+                        'itemType' => Type::string(),
                     ],
                     'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
                         $userId = $this->requireSession($ctx);
@@ -924,6 +948,7 @@ final class Schema
                             isset($args['parentId']) ? (string) $args['parentId'] : null,
                             (bool) ($args['apiKey'] ?? false),
                             isset($args['expiresOn']) ? (string) $args['expiresOn'] : null,
+                            isset($args['itemType']) ? (string) $args['itemType'] : null,
                         ));
                     },
                 ],
