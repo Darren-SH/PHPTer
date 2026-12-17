@@ -4,8 +4,8 @@ import { ViewerService } from './viewer';
 import { LOCALES, Locale, TranslatePipe, locale, setLocale } from './i18n';
 import versionFile from '../version.json';
 
-/** The release version, from version.json. Bump it in every PR; the footer shows it so a deploy can be checked. */
-export const APP_VERSION: number = versionFile.version;
+/** The release version, from version.json. Bump the last number in every PR; the footer shows it so a deploy can be checked. */
+export const APP_VERSION: string = versionFile.version;
 
 /** Every page: a menu with Admin (for admins) and Sign out. */
 @Component({
