@@ -1,8 +1,8 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { messageFor } from './errors';
 import { HubApi } from './hub-api';
-import { ADMIN_DEFAULT_FOLDERS, SAVE_DEFAULT_FOLDERS } from './queries';
+import { ADMIN_DEFAULT_FOLDERS, ADMIN_WEB_DEFAULT_FOLDERS, SAVE_DEFAULT_FOLDERS, SAVE_WEB_DEFAULT_FOLDERS } from './queries';
 import { CONTAINS, Contains, parseContains } from './folder-types';
 import { ViewerService } from './viewer';
 import { AdminNav } from './admin-nav';
@@ -10,19 +10,22 @@ import { TranslatePipe, t } from './i18n';
 
 interface Row { name: string; contains: Contains }
 
-/** /admin/defaults: the folders every new account is offered in its vault. Each invite can still leave any of them out. */
+/**
+ * /admin/defaults: the folders every new account is offered in its vault. Each invite can still leave any of them out.
+ * /admin/defaults/web (route data scope: web) edits the folders a website's new accounts get instead.
+ */
 @Component({
   selector: 'app-admin-defaults',
   imports: [RouterLink, TranslatePipe, AdminNav],
   template: `
     <section class="page">
-      <h1>{{ 'defaults.title' | t }}</h1>
+      <h1>{{ (web ? 'defaults.webTitle' : 'defaults.title') | t }}</h1>
       @if (!viewer.viewer()?.isAdmin) {
         <p role="alert">{{ 'keys.adminsOnly' | t }} <a routerLink="/login">{{ 'menu.signIn' | t }}</a></p>
       } @else {
         <app-admin-nav />
         <form class="card" (submit)="save($event)">
-          <p class="hint">{{ 'defaults.intro' | t }}</p>
+          <p class="hint">{{ (web ? 'defaults.webIntro' : 'defaults.intro') | t }}</p>
           @if (rows().length === 0) {
             <p class="hint">{{ 'defaults.empty' | t }}</p>
           }
@@ -81,6 +84,8 @@ export class AdminDefaultsPage implements OnInit {
   readonly message = signal('');
   readonly status = signal('');
   readonly options = CONTAINS;
+  private readonly route = inject(ActivatedRoute);
+  readonly web = this.route.snapshot.data['scope'] === 'web';
 
   async ngOnInit(): Promise<void> {
     await this.viewer.load();
@@ -89,8 +94,8 @@ export class AdminDefaultsPage implements OnInit {
 
   private async load(): Promise<void> {
     try {
-      const data = await this.api.request<{ adminDefaultFolders: { name: string; contains: string }[] }>(ADMIN_DEFAULT_FOLDERS);
-      this.rows.set(this.fromServer(data.adminDefaultFolders));
+      const data = await this.api.request<Record<string, { name: string; contains: string }[]>>(this.web ? ADMIN_WEB_DEFAULT_FOLDERS : ADMIN_DEFAULT_FOLDERS);
+      this.rows.set(this.fromServer(data[this.web ? 'adminWebDefaultFolders' : 'adminDefaultFolders']));
     } catch (error) {
       this.message.set(messageFor(error));
     }
@@ -145,8 +150,8 @@ export class AdminDefaultsPage implements OnInit {
     this.status.set('');
     try {
       const folders = this.rows().map((r) => ({ name: r.name.trim(), contains: r.contains }));
-      const data = await this.api.request<{ saveDefaultFolders: { name: string; contains: string }[] }>(SAVE_DEFAULT_FOLDERS, { folders });
-      this.rows.set(this.fromServer(data.saveDefaultFolders));
+      const data = await this.api.request<Record<string, { name: string; contains: string }[]>>(this.web ? SAVE_WEB_DEFAULT_FOLDERS : SAVE_DEFAULT_FOLDERS, { folders });
+      this.rows.set(this.fromServer(data[this.web ? 'saveWebDefaultFolders' : 'saveDefaultFolders']));
       this.status.set(t('defaults.saved'));
     } catch (error) {
       this.message.set(messageFor(error));

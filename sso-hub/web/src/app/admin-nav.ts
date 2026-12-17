@@ -13,7 +13,8 @@ import { TranslatePipe } from './i18n';
       <a routerLink="/admin/backup" routerLinkActive="current" ariaCurrentWhenActive="page">{{ 'admin.backup' | t }}</a>
       <a routerLink="/admin/restore" routerLinkActive="current" ariaCurrentWhenActive="page">{{ 'admin.restore' | t }}</a>
       <a routerLink="/admin/keys" routerLinkActive="current" ariaCurrentWhenActive="page">{{ 'admin.keys' | t }}</a>
-      <a routerLink="/admin/defaults" routerLinkActive="current" ariaCurrentWhenActive="page">{{ 'admin.tabDefaults' | t }}</a>
+      <a routerLink="/admin/defaults" routerLinkActive="current" [routerLinkActiveOptions]="{ exact: true }" ariaCurrentWhenActive="page">{{ 'admin.tabDefaults' | t }}</a>
+      <a routerLink="/admin/defaults/web" routerLinkActive="current" [routerLinkActiveOptions]="{ exact: true }" ariaCurrentWhenActive="page">{{ 'admin.tabWebDefaults' | t }}</a>
       <a routerLink="/admin/logs" routerLinkActive="current" ariaCurrentWhenActive="page">{{ 'admin.tabLogs' | t }}</a>
     </nav>
   `,

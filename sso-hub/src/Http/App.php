@@ -111,7 +111,8 @@ final class App
         $proxy = new ProxyTapFlow($pdo, $clock, $login, $limiter);
         $preload = new PreloadFlow($pdo, $clock, $config->peppers);
         $defaultFolders = new DefaultFolders($config->defaultFoldersFile);
-        $schema = (new Schema($pdo, $sessions, $login, $tagUrl, $clock, $sites, $qr, $limiter, $registration, $proxy, $preload, $defaultFolders))->build();
+        $webDefaultFolders = new DefaultFolders($config->webDefaultFoldersFile);
+        $schema = (new Schema($pdo, $sessions, $login, $tagUrl, $clock, $sites, $qr, $limiter, $registration, $proxy, $preload, $defaultFolders, $webDefaultFolders))->build();
 
         $cookieName = $config->secureCookies ? '__Host-' . $config->cookieName : $config->cookieName;
         // The "waiting for a tag" cookie (SignInExpectation): short-lived, same host, same rules as the session cookie.

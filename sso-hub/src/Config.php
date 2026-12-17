@@ -32,6 +32,7 @@ final class Config
         public readonly string $logPath = __DIR__ . '/../var/log/hub.log',
         public readonly string $logIdent = 'phpter-hub',
         public readonly string $defaultFoldersFile = __DIR__ . '/../var/default-folders.json',
+        public readonly string $webDefaultFoldersFile = __DIR__ . '/../var/default-folders-web.json',
     ) {
         if (!preg_match('#\Ahttps?://[^/?\#]+(/[^?\#]*[^/?\#])?\z#', $hubOrigin)) {
             throw new InvalidArgumentException('HUB_ORIGIN must be https://host or https://host/base-path, with no trailing slash');
@@ -108,6 +109,7 @@ final class Config
             logPath: self::raw('LOG_PATH') ?: dirname(__DIR__) . '/var/log/hub.log',
             logIdent: self::env('LOG_IDENT', 'phpter-hub'),
             defaultFoldersFile: self::raw('DEFAULT_FOLDERS_FILE') ?: dirname(__DIR__) . '/var/default-folders.json',
+            webDefaultFoldersFile: self::raw('WEB_DEFAULT_FOLDERS_FILE') ?: dirname(__DIR__) . '/var/default-folders-web.json',
         );
     }
 
