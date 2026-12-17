@@ -67,3 +67,11 @@ h1 {
 /* Vault dialogs: the backdrop covers the page; the dialog sits in its middle. */
 .backdrop { position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; padding: 12px; background: #0007; overflow: auto; }
 .scan-video { width: 100%; max-width: 480px; border-radius: 8px; }
+
+/* API keys past their expiry date: a stripe and a text tag, so the state never depends on colour alone. */
+.expired-tag { display: inline-block; margin-left: 0.4rem; padding: 0 0.35rem; border: 1px solid currentColor; border-radius: 4px; font-size: 0.8em; font-weight: 600; white-space: nowrap; }
+tr.item-row.expired td:nth-child(2) { box-shadow: inset 4px 0 0 #b3261e; }
+.tile.expired { box-shadow: inset 4px 0 0 #b3261e; }
+@media (prefers-color-scheme: dark) {
+  tr.item-row.expired td:nth-child(2), .tile.expired { box-shadow: inset 4px 0 0 #ff8a80; }
+}
