@@ -39,6 +39,7 @@ use PDO;
 final class Schema
 {
     private readonly DefaultFolders $defaultFolders;
+    private readonly DefaultFolders $webDefaultFolders;
 
     public function __construct(
         private readonly PDO $pdo,
@@ -53,8 +54,10 @@ final class Schema
         private readonly ProxyTapFlow $proxy,
         private readonly PreloadFlow $preload,
         ?DefaultFolders $defaultFolders = null,
+        ?DefaultFolders $webDefaultFolders = null,
     ) {
         $this->defaultFolders = $defaultFolders ?? new DefaultFolders(dirname(__DIR__, 2) . '/var/default-folders.json');
+        $this->webDefaultFolders = $webDefaultFolders ?? new DefaultFolders(dirname(__DIR__, 2) . '/var/default-folders-web.json');
     }
 
     public function build(): GraphQLSchema
@@ -448,6 +451,14 @@ final class Schema
                         return $this->defaultFolders->load();
                     },
                 ],
+                'adminWebDefaultFolders' => [
+                    'type' => Type::nonNull(Type::listOf(Type::nonNull($defaultFolder))),
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $this->requireAdmin($ctx);
+
+                        return $this->webDefaultFolders->load();
+                    },
+                ],
                 'pendingDefaultFolders' => [
                     'type' => Type::nonNull(Type::listOf(Type::nonNull($defaultFolder))),
                     'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
@@ -649,7 +660,12 @@ final class Schema
                     'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
                         $websiteId = $this->requireSite($ctx);
 
-                        return $this->registration->createInvite($websiteId, (string) $args['username']);
+                        // A website's new accounts get the folders in the web defaults file, picked now so a later edit
+                        // does not change an invite already sent.
+                        $names = array_map(static fn (array $f): string => (string) $f['name'], $this->webDefaultFolders->load());
+                        $folders = $names === [] ? [] : $this->webDefaultFolders->pick($names);
+
+                        return $this->registration->createInvite($websiteId, (string) $args['username'], $folders);
                     },
                 ],
                 'completeRegistration' => [
@@ -780,6 +796,23 @@ final class Schema
                         $this->proxy->complete((string) $args['id'], $this->proofFrom($args['input']), (string) $args['blob'], $ctx->ip);
 
                         return true;
+                    },
+                ],
+                'saveWebDefaultFolders' => [
+                    'type' => Type::nonNull(Type::listOf(Type::nonNull($defaultFolder))),
+                    'args' => ['folders' => Type::nonNull(Type::listOf(Type::nonNull($defaultFolderInput)))],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $this->requireAdmin($ctx);
+                        try {
+                            return $this->webDefaultFolders->save(array_map(
+                                fn (array $f): array => ['name' => (string) $f['name'], 'contains' => (string) $f['contains']],
+                                array_values((array) $args['folders']),
+                            ));
+                        } catch (InvalidArgumentException $e) {
+                            throw new AppError('BAD_USER_INPUT', $e->getMessage());
+                        } catch (\RuntimeException) {
+                            throw new AppError('SERVER_ERROR', 'The default folders could not be saved. See the server log.');
+                        }
                     },
                 ],
                 'saveDefaultFolders' => [

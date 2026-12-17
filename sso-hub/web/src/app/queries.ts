@@ -90,6 +90,9 @@ export const DELETE_VAULT_ENTRY = `mutation($id: ID!) { deleteVaultEntry(id: $id
 export const CREATE_HUB_INVITE = `mutation($username: String!, $defaultFolders: [String!]) { createHubInvite(username: $username, defaultFolders: $defaultFolders) { registrationUrl expiresAt } }`;
 export const ADMIN_DEFAULT_FOLDERS = `query { adminDefaultFolders { name contains } }`;
 export const SAVE_DEFAULT_FOLDERS = `mutation($folders: [DefaultFolderInput!]!) { saveDefaultFolders(folders: $folders) { name contains } }`;
+/** The folders a website's new accounts get. Same shape as the hub list above. */
+export const ADMIN_WEB_DEFAULT_FOLDERS = `query { adminWebDefaultFolders { name contains } }`;
+export const SAVE_WEB_DEFAULT_FOLDERS = `mutation($folders: [DefaultFolderInput!]!) { saveWebDefaultFolders(folders: $folders) { name contains } }`;
 export const PENDING_DEFAULT_FOLDERS = `query { pendingDefaultFolders { name contains } }`;
 export const MARK_DEFAULT_FOLDERS_APPLIED = `mutation { markDefaultFoldersApplied }`;
 

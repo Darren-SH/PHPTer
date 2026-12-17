@@ -22,6 +22,16 @@ final class GraphqlTest extends DbTestCase
     private Schema $schemaFactory;
     private SessionService $sessions;
 
+    private string $webDefaults;
+
+    protected function tearDown(): void
+    {
+        if (is_file($this->webDefaults)) {
+            unlink($this->webDefaults);
+        }
+        parent::tearDown();
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -36,6 +46,7 @@ final class GraphqlTest extends DbTestCase
             $this->clock,
         );
         $sites = new SiteFlow($this->pdo, $this->clock, self::HUB, 3);
+        $this->webDefaults = dirname(__DIR__) . '/var/web-defaults-test-' . getmypid() . '.json';
         $this->schemaFactory = new Schema(
             $this->pdo,
             $this->sessions,
@@ -55,6 +66,8 @@ final class GraphqlTest extends DbTestCase
             ),
             new \PHPTer\SsoHub\Flow\ProxyTapFlow($this->pdo, $this->clock, $login, new RateLimiter($this->pdo, $this->clock)),
             new \PHPTer\SsoHub\Flow\PreloadFlow($this->pdo, $this->clock, $this->peppers()),
+            null,
+            new \PHPTer\SsoHub\Admin\DefaultFolders($this->webDefaults),
         );
     }
 
@@ -287,6 +300,25 @@ final class GraphqlTest extends DbTestCase
         }
 
         self::assertSame('RATE_LIMITED', $last['errors'][0]['extensions']['code']);
+    }
+
+    /** A website's new accounts get the folders in the web defaults file, and the invite keeps them. */
+    public function testAWebsiteAccountIsGivenTheWebDefaultFolders(): void
+    {
+        (new \PHPTer\SsoHub\Admin\DefaultFolders($this->webDefaults))->save([
+            ['name' => 'Passwords', 'contains' => 'password'],
+            ['name' => 'Notes', 'contains' => 'md'],
+        ]);
+        $this->addWebsite('site9', 'Nine');
+        $this->pdo->exec("UPDATE websites SET can_create_users = 1 WHERE id = 'site9'");
+        $site = new RequestContext('203.0.113.5', null);
+        $site->websiteId = 'site9';
+
+        $created = $this->execute('mutation($u: String!) { createUser(username: $u) { registrationUrl } }', ['u' => 'Grace'], $site);
+        self::assertArrayNotHasKey('errors', $created);
+
+        $row = $this->pdo->query('SELECT default_folders FROM registration_invites ORDER BY created_at DESC LIMIT 1')->fetch();
+        self::assertSame(['Passwords', 'Notes'], array_column(json_decode((string) $row['default_folders'], true), 'name'));
     }
 
     public function testWebsiteCreatesAUserAndTheTagThenSignsIn(): void

@@ -28,6 +28,7 @@ export const routes: Routes = [
   { path: 'admin/invite', component: AdminInvitePage },
   { path: 'admin/keys', component: AdminKeysPage },
   { path: 'admin/defaults', component: AdminDefaultsPage },
+  { path: 'admin/defaults/web', component: AdminDefaultsPage, data: { scope: 'web' } },
   { path: 'admin/logs', component: AdminLogsPage },
   { path: 'admin/logs/:app', component: AdminLogsAppPage },
   { path: 'p/:id', component: ProxyTapPage },
