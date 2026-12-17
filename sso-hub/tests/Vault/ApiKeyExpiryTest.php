@@ -80,4 +80,58 @@ final class ApiKeyExpiryTest extends DbTestCase
         $this->expectException(InvalidArgumentException::class);
         $this->vault->save('u1', null, self::IV, self::CT, null, true, '01/03/2027');
     }
+
+    public function testALeapDayIsAcceptedOnlyInALeapYear(): void
+    {
+        $this->vault->save('u1', null, self::IV, self::CT, null, true, '2028-02-29');
+        self::assertSame('2028-02-29', $this->vault->page('u1', 0, 10)['items'][0]['expiresOn']);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->vault->save('u1', null, self::IV, self::CT, null, true, '2027-02-29');
+    }
+
+    public function testTodayIsAValidExpiry(): void
+    {
+        $today = date('Y-m-d');
+        $this->vault->save('u1', null, self::IV, self::CT, null, true, $today);
+
+        self::assertSame($today, $this->vault->page('u1', 0, 10)['items'][0]['expiresOn']);
+    }
+
+    public function testAPastExpiryIsStoredAndKeptNotRemoved(): void
+    {
+        $this->vault->save('u1', null, self::IV, self::CT, null, true, '2020-01-01');
+        $this->vault->save('u1', null, self::IV, self::CT);
+
+        $page = $this->vault->page('u1', 0, 10);
+        self::assertSame(2, $page['total']);
+        $expired = array_values(array_filter($page['items'], static fn (array $i): bool => $i['apiKey']));
+        self::assertCount(1, $expired);
+        self::assertSame('2020-01-01', $expired[0]['expiresOn']);
+    }
+
+    public function testTheExpiryComesBackOnTheRightKeyWhenPaged(): void
+    {
+        $this->vault->save('u1', null, self::IV, self::CT, null, true, '2030-06-30');
+        $this->vault->save('u1', null, self::IV, self::CT);
+
+        // Both rows share a timestamp, so their order is not fixed. Check each row by its own flag, across two single-row pages.
+        $seen = [];
+        foreach ([0, 1] as $offset) {
+            $item = $this->vault->page('u1', $offset, 1)['items'][0];
+            $seen[] = [$item['apiKey'], $item['expiresOn']];
+        }
+        sort($seen);
+        self::assertSame([[false, null], [true, '2030-06-30']], $seen);
+    }
+
+    public function testResavingAKeyAsAPlainPasswordClearsItsExpiry(): void
+    {
+        $id = $this->vault->save('u1', null, self::IV, self::CT, null, true, '2027-03-01')['id'];
+        $this->vault->save('u1', $id, self::IV, self::CT, null, false, null);
+
+        $item = $this->vault->page('u1', 0, 10)['items'][0];
+        self::assertFalse($item['apiKey']);
+        self::assertNull($item['expiresOn']);
+    }
 }
