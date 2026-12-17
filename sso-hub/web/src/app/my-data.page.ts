@@ -17,6 +17,7 @@ import { renderMarkdown } from './my-data-md';
 import { generateStandaloneSecret, standaloneKeyWords, standaloneSecretFromWords } from './standalone-backup-key';
 import { generatePassword, passwordStrength, PASSWORD_MAX, PASSWORD_MIN } from './password-gen';
 import { CONTAINS, Contains, parseContains, placedFits, Placed } from './folder-types';
+import { EXPIRY_CHOICES, ExpiryChoice, choiceFor, expiryFor, isExpired } from './api-key';
 import { barcodeSupported, QrScanner, startQrScan } from './qr-scan';
 import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
 import { generateKey, importPrivateKey, KEY_TYPES, KeyType } from './sshkey-crypto';
@@ -35,14 +36,17 @@ interface Entry extends Row { name: string; note: string; size: number; type: Fi
 interface Secret { title: string; username: string; password: string; notes: string }
 /** An authenticator item: the setup values, sealed with the same key as the rest of My Data. */
 interface OtpSecret extends OtpSettings { type: 'otp'; title: string; issuer: string; account: string; secret: string }
-interface PwRow { id: string; parentId: string | null; secret: Secret | null; otp: OtpSecret | null }
+interface PwRow {
+  apiKey?: boolean; expiresOn?: string | null; id: string; parentId: string | null; secret: Secret | null; otp: OtpSecret | null }
 interface SshSealed { privateKey: string; notes: string }
 interface KeyRow { id: string; parentId: string | null; name: string; publicKey: string; iv: string; ct: string; sealed: SshSealed | null }
 type ItemKind = 'folder' | 'file' | 'password' | 'ssh' | 'otp';
 /** One line of the list. Folders and files are inside folders; passwords and SSH keys are listed in the home folder. */
-interface Item { kind: ItemKind; id: string; name: string; note: string; size: number; updatedAt: number; ok: boolean; badge: string; contains?: Contains }
+interface Item { kind: ItemKind; id: string; name: string; note: string; size: number; updatedAt: number; ok: boolean; badge: string; contains?: Contains; apiKey?: boolean; expiresOn?: string | null }
 interface Editor { isNew: boolean; id: string | null; parentId: string | null; type: 'txt' | 'md'; name: string; note: string; text: string; original: string; preview: boolean }
-interface PwEdit { id: string; secret: Secret; original: string; genLength: number; reveal: boolean }
+interface PwEdit {
+  apiKey?: boolean; choice?: ExpiryChoice; date?: string;
+  id: string; secret: Secret; original: string; genLength: number; reveal: boolean }
 interface KeyForm { mode: 'generate' | 'import'; name: string; notes: string; type: KeyType; pem: string }
 interface KeyView { row: KeyRow; notes: string; original: string }
 interface TreeNode { id: string; parentId: string | null; name: string; depth: number; contains: Contains }
@@ -136,6 +140,7 @@ async function decodeLocally(file: File): Promise<{ text: string | null; error: 
                   @if (fitsHere({ kind: 'file', type: 'txt' })) { <button type="button" role="menuitem" (click)="menuAction('newTxt')">{{ 'mydata.newText' | t }}</button> }
                   @if (fitsHere({ kind: 'file', type: 'md' })) { <button type="button" role="menuitem" (click)="menuAction('newMd')">{{ 'mydata.newMarkdown' | t }}</button> }
                   @if (fitsHere({ kind: 'password' })) { <button type="button" role="menuitem" (click)="menuAction('newPassword')">{{ 'mydata.newPassword' | t }}</button> }
+                  @if (fitsHere({ kind: 'apikey' })) { <button type="button" role="menuitem" (click)="menuAction('newApiKey')">{{ 'mydata.newApiKey' | t }}</button> }
                   @if (fitsHere({ kind: 'otp' })) { <button type="button" role="menuitem" (click)="menuAction('newOtp')">{{ 'mydata.newOtp' | t }}</button> }
                   @if (fitsHere({ kind: 'ssh' })) { <button type="button" role="menuitem" (click)="menuAction('generateKey')">{{ 'mydata.generateKey' | t }}</button> }
                   @if (fitsHere({ kind: 'ssh' })) { <button type="button" role="menuitem" (click)="menuAction('importKey')">{{ 'mydata.importKey' | t }}</button> }
@@ -238,10 +243,10 @@ async function decodeLocally(file: File): Promise<{ text: string | null; error: 
                   </tr></thead>
                   <tbody>
                     @for (it of visibleItems(); track it.kind + it.id) {
-                      <tr class="item-row" tabindex="0" [attr.aria-selected]="isSelected(it)" [class.selected]="isSelected(it)"
+                      <tr class="item-row" tabindex="0" [attr.aria-selected]="isSelected(it)" [class.selected]="isSelected(it)" [class.expired]="expired(it)"
                           (click)="select(it)" (dblclick)="openItem(it)" (keydown.enter)="openItem(it)" (keydown.space)="rowSpace(it, $event)" [title]="it.note">
                         <td class="check-col" (click)="$event.stopPropagation()"><label class="check"><input type="checkbox" [checked]="isChecked(it)" [attr.aria-label]="selectLabel(it)" (click)="rowCheck(it, $event)"></label></td>
-                        <td><span class="visually-hidden">{{ kindLabel(it) }} </span><svg class="ico" [class.folder]="it.kind === 'folder'" aria-hidden="true"><use [attr.href]="'#' + iconId(it)"/></svg>{{ it.ok ? it.name : ('mydata.unreadable' | t) }}</td>
+                        <td><span class="visually-hidden">{{ kindLabel(it) }} </span><svg class="ico" [class.folder]="it.kind === 'folder'" aria-hidden="true"><use [attr.href]="'#' + iconId(it)"/></svg>{{ it.ok ? it.name : ('mydata.unreadable' | t) }}@if (expired(it)) { <span class="expired-tag">{{ 'mydata.expiredTag' | t }}</span> }</td>
                         <td class="cols-hide mute">{{ it.kind === 'file' ? sizeText(it.size) : '' }}</td>
                         <td class="cols-hide mute">{{ it.updatedAt ? date(it.updatedAt) : '' }}</td>
                       </tr>
@@ -255,10 +260,10 @@ async function decodeLocally(file: File): Promise<{ text: string | null; error: 
                   @for (it of visibleItems(); track it.kind + it.id) {
                     <li class="tile-wrap">
                       <label class="check tile-check"><input type="checkbox" [checked]="isChecked(it)" [attr.aria-label]="selectLabel(it)" (click)="rowCheck(it, $event)"></label>
-                      <button type="button" class="tile" [attr.aria-selected]="isSelected(it)" [class.selected]="isSelected(it)" [title]="it.note"
+                      <button type="button" class="tile" [attr.aria-selected]="isSelected(it)" [class.selected]="isSelected(it)" [class.expired]="expired(it)" [title]="it.note"
                               (click)="select(it)" (dblclick)="openItem(it)" (keydown.enter)="openItem(it)">
                         <svg class="ico big" [class.folder]="it.kind === 'folder'" aria-hidden="true"><use [attr.href]="'#' + iconId(it)"/></svg>
-                        <span class="tile-name"><span class="visually-hidden">{{ kindLabel(it) }} </span>{{ it.ok ? it.name : ('mydata.unreadable' | t) }}</span>
+                        <span class="tile-name"><span class="visually-hidden">{{ kindLabel(it) }} </span>{{ it.ok ? it.name : ('mydata.unreadable' | t) }}@if (expired(it)) { <span class="expired-tag">{{ 'mydata.expiredTag' | t }}</span> }</span>
                       </button>
                     </li>
                   } @empty {
@@ -303,6 +308,9 @@ async function decodeLocally(file: File): Promise<{ text: string | null; error: 
                 }
                 <dl>
                   <dt>{{ 'mydata.kind' | t }}</dt><dd>{{ s.badge }}</dd>
+                  @if (s.apiKey) {
+                    <dt>{{ 'vault.expires' | t }}</dt><dd>{{ s.expiresOn ?? ('vault.expiry.none' | t) }}@if (expired(s)) { <span class="expired-tag">{{ 'mydata.expiredTag' | t }}</span> }</dd>
+                  }
                   @if (s.kind === 'folder') {
                     <dt>{{ 'mydata.folderContents' | t }}</dt><dd>{{ containsLabel(s.contains ?? 'any') }}</dd>
                   }
@@ -437,23 +445,37 @@ async function decodeLocally(file: File): Promise<{ text: string | null; error: 
 
       @if (pwEdit(); as pw) {
         <div class="backdrop" (click)="closeGuarded(pwDirty(), closePassword)">
-          <form class="dialog" role="dialog" aria-modal="true" [attr.aria-label]="(pw.id ? 'vault.editPassword' : 'vault.newPassword') | t" (click)="$event.stopPropagation()" (submit)="savePassword($event)">
-            <h2>{{ pw.id ? ('vault.editPassword' | t) : ('vault.newPassword' | t) }}</h2>
+          <form class="dialog" role="dialog" aria-modal="true" [attr.aria-label]="(pw.apiKey ? (pw.id ? 'vault.editApiKey' : 'vault.newApiKey') : (pw.id ? 'vault.editPassword' : 'vault.newPassword')) | t" (click)="$event.stopPropagation()" (submit)="savePassword($event)">
+            <h2>{{ (pw.apiKey ? (pw.id ? 'vault.editApiKey' : 'vault.newApiKey') : (pw.id ? 'vault.editPassword' : 'vault.newPassword')) | t }}</h2>
             <label>{{ 'vault.fieldTitle' | t }} <input name="title" required maxlength="200" [value]="pw.secret.title" (input)="pwField('title', val($event))"></label>
             <label>{{ 'vault.fieldUsername' | t }} <input name="username" maxlength="300" [value]="pw.secret.username" (input)="pwField('username', val($event))"></label>
-            <label>{{ 'vault.fieldPassword' | t }}
-              <input name="password" [type]="pw.reveal ? 'text' : 'password'" autocomplete="off" maxlength="2000" [value]="pw.secret.password" (input)="pwField('password', val($event))" aria-describedby="pw-strength">
+            <label>{{ (pw.apiKey ? 'vault.fieldApiKey' : 'vault.fieldPassword') | t }}
+              <input name="password" [type]="pw.reveal ? 'text' : 'password'" autocomplete="off" maxlength="2000" [value]="pw.secret.password" (input)="pwField('password', val($event))" [attr.aria-describedby]="pw.apiKey ? null : 'pw-strength'">
             </label>
+            @if (!pw.apiKey) {
             <p id="pw-strength" class="strength" [attr.data-level]="strengthLevel(pw.secret.password)">
               <span class="meter" aria-hidden="true"><span></span></span>
               <span role="status" aria-live="polite">{{ strengthLabel(pw.secret.password) }}</span>
             </p>
+            }
             <p class="row">
               <button type="button" class="secondary" (click)="togglePwReveal()">{{ (pw.reveal ? 'vault.hide' : 'vault.show') | t }}</button>
               <button type="button" class="secondary" (click)="copyPassword()">{{ 'vault.copyPassword' | t }}</button>
               <label class="inline">{{ 'vault.generateLength' | t }} <input name="genLength" type="number" min="12" max="128" [value]="pw.genLength" (input)="pwLength(val($event))" class="short"></label>
               <button type="button" class="secondary" (click)="fillGenerated()">{{ 'vault.generate' | t }}</button>
             </p>
+            @if (pw.apiKey) {
+              <label>{{ 'vault.expires' | t }}
+                <select name="expires" (change)="pwChoice(val($event))">
+                  @for (c of expiryChoices; track c) {
+                    <option [value]="c" [selected]="c === (pw.choice ?? 'none')">{{ 'vault.expiry.' + c | t }}</option>
+                  }
+                </select>
+              </label>
+              @if ((pw.choice ?? 'none') === 'custom') {
+                <label>{{ 'vault.expiryDate' | t }} <input name="expiryDate" type="date" [value]="pw.date ?? ''" (input)="pwDate(val($event))"></label>
+              }
+            }
             <label>{{ 'vault.fieldNotes' | t }} <textarea name="notes" rows="2" maxlength="4000" [value]="pw.secret.notes" (input)="pwField('notes', val($event))"></textarea></label>
             <p class="row">
               <button type="submit" [disabled]="busy()">{{ 'common.save' | t }}</button>
@@ -921,7 +943,7 @@ export class MyDataPage implements OnInit, OnDestroy {
         out.push({ kind: 'otp', id: p.id, name: p.otp.title, note: '', size: 0, updatedAt: 0, ok: true, badge: 'OTP' });
         continue;
       }
-      out.push({ kind: 'password', id: p.id, name: p.secret?.title ?? '', note: '', size: 0, updatedAt: 0, ok: p.secret !== null, badge: p.secret ? 'PWD' : '?' });
+      out.push({ kind: 'password', id: p.id, name: p.secret?.title ?? '', note: '', size: 0, updatedAt: 0, ok: p.secret !== null, badge: p.apiKey ? 'API' : p.secret ? 'PWD' : '?', apiKey: !!p.apiKey, expiresOn: p.expiresOn ?? null });
     }
     for (const k of this.keys()) {
       if (k.parentId !== here) continue;
@@ -1113,15 +1135,15 @@ export class MyDataPage implements OnInit, OnDestroy {
   private async loadPasswords(key: CryptoKey): Promise<PwRow[]> {
     const out: PwRow[] = [];
     for (let offset = 0; offset < 1000; offset += PAGE) {
-      const data = await this.api.request<{ vaultEntries: { total: number; items: { id: string; parentId: string | null; iv: string; ct: string }[] } }>(
+      const data = await this.api.request<{ vaultEntries: { total: number; items: { id: string; parentId: string | null; iv: string; ct: string; apiKey: boolean; expiresOn: string | null }[] } }>(
         VAULT_ENTRIES, { offset, limit: PAGE },
       );
       for (const item of data.vaultEntries.items) {
         const parentId = item.parentId ?? null;
         try {
           const value = JSON.parse(await decryptText(key, item.iv, item.ct)) as Secret | OtpSecret;
-          if ((value as OtpSecret).type === 'otp') out.push({ id: item.id, parentId, secret: null, otp: value as OtpSecret });
-          else out.push({ id: item.id, parentId, secret: value as Secret, otp: null });
+          if ((value as OtpSecret).type === 'otp') out.push({ id: item.id, parentId, secret: null, otp: value as OtpSecret, apiKey: item.apiKey, expiresOn: item.expiresOn });
+          else out.push({ id: item.id, parentId, secret: value as Secret, otp: null, apiKey: item.apiKey, expiresOn: item.expiresOn });
         } catch {
           out.push({ id: item.id, parentId, secret: null, otp: null });
         }
@@ -1210,14 +1232,20 @@ export class MyDataPage implements OnInit, OnDestroy {
     return placedFits(this.containsOf(this.currentParent()), what);
   }
 
+  /** An API key whose expiry date has passed. Shown with a label and a stripe, never by colour alone. */
+  expired(it: Item): boolean {
+    return isExpired(it.expiresOn);
+  }
+
   private placedOf(item: Item): Placed {
     if (item.kind === 'folder') return { kind: 'folder' };
-    if (item.kind === 'password') return { kind: 'password' };
+    if (item.kind === 'password') return item.apiKey ? { kind: 'apikey' } : { kind: 'password' };
     if (item.kind === 'otp') return { kind: 'otp' };
     if (item.kind === 'ssh') return { kind: 'ssh' };
     return { kind: 'file', type: item.badge === 'MD' ? 'md' : item.badge === 'TXT' ? 'txt' : 'other' };
   }
 
+  readonly expiryChoices = EXPIRY_CHOICES;
   readonly containsOptions = CONTAINS;
   containsLabel(c: Contains): string {
     return t('mydata.contains.' + c);
@@ -1263,7 +1291,7 @@ export class MyDataPage implements OnInit, OnDestroy {
   kindLabel(item: Item): string {
     const names: Record<string, string> = {
       DIR: 'mydata.kindFolder', PWD: 'mydata.kindPassword', SSH: 'mydata.kindSsh', TXT: 'mydata.kindText',
-      MD: 'mydata.kindMarkdown', FILE: 'mydata.kindFile', OTP: 'mydata.kindOtp',
+      MD: 'mydata.kindMarkdown', FILE: 'mydata.kindFile', OTP: 'mydata.kindOtp', API: 'mydata.kindApiKey',
     };
     return names[item.badge] ? t(names[item.badge]) : '';
   }
@@ -1336,6 +1364,7 @@ export class MyDataPage implements OnInit, OnDestroy {
       case 'newTxt': this.newText('txt'); break;
       case 'newMd': this.newText('md'); break;
       case 'newPassword': this.newPassword(); break;
+      case 'newApiKey': this.newApiKey(); break;
       case 'newOtp': this.openOtpForm(); break;
       case 'generateKey': this.newKey('generate'); break;
       case 'importKey': this.newKey('import'); break;
@@ -1437,7 +1466,10 @@ export class MyDataPage implements OnInit, OnDestroy {
       else await this.openText(e);
     } else if (item.kind === 'password') {
       const p = this.passwords().find((x) => x.id === item.id);
-      if (p?.secret) this.pwEdit.set({ id: p.id, secret: { ...p.secret }, original: JSON.stringify(p.secret), genLength: 20, reveal: false });
+      if (p?.secret) {
+        const c = choiceFor(p.expiresOn);
+        this.pwEdit.set({ id: p.id, secret: { ...p.secret }, original: this.pwSnap(p.secret, c), genLength: 20, reveal: false, apiKey: !!p.apiKey, choice: c.choice, date: c.date });
+      }
     } else {
       const k = this.keys().find((x) => x.id === item.id);
       if (k) this.keyView.set({ row: k, notes: '', original: '' });
@@ -1855,7 +1887,7 @@ export class MyDataPage implements OnInit, OnDestroy {
       else await this.copyFile(key, e, parent, named(e.name, 200));
     } else if (item.kind === 'password') {
       const p = this.passwords().find((x) => x.id === item.id);
-      if (p?.secret) await this.storePassword(key, { ...p.secret, title: named(p.secret.title, 200) }, parent);
+      if (p?.secret) await this.storePassword(key, { ...p.secret, title: named(p.secret.title, 200) }, parent, { apiKey: p.apiKey, expiresOn: p.expiresOn });
     } else if (item.kind === 'otp') {
       const p = this.passwords().find((x) => x.id === item.id);
       if (p?.otp) await this.storePassword(key, { ...p.otp, title: named(p.otp.title, 200) }, parent);
@@ -1897,7 +1929,7 @@ export class MyDataPage implements OnInit, OnDestroy {
       const value = p.otp ?? p.secret;
       if (p.parentId !== source.id || value === null) continue;
       if (--budget.left < 0) throw new Error(t('mydata.copyTooMany'));
-      await this.storePassword(key, value, newId);
+      await this.storePassword(key, value, newId, { apiKey: p.apiKey, expiresOn: p.expiresOn });
     }
     for (const k of this.keys()) {
       if (k.parentId !== source.id) continue;
@@ -1907,9 +1939,9 @@ export class MyDataPage implements OnInit, OnDestroy {
   }
 
   /** Seals a password or an authenticator item as one vault entry. */
-  private async storePassword(key: CryptoKey, value: Secret | OtpSecret, parent: string | null): Promise<void> {
+  private async storePassword(key: CryptoKey, value: Secret | OtpSecret, parent: string | null, meta: { apiKey?: boolean; expiresOn?: string | null } = {}): Promise<void> {
     const sealed = await encryptText(key, JSON.stringify(value));
-    await this.api.request(SAVE_VAULT_ENTRY, { parentId: parent, iv: sealed.iv, ct: sealed.ct });
+    await this.api.request(SAVE_VAULT_ENTRY, { parentId: parent, iv: sealed.iv, ct: sealed.ct, apiKey: !!meta.apiKey, expiresOn: meta.expiresOn ?? null });
   }
 
   private async copyKey(key: CryptoKey, k: KeyRow, parent: string | null, name: string): Promise<void> {
@@ -2229,9 +2261,31 @@ export class MyDataPage implements OnInit, OnDestroy {
     this.pwEdit.set({ id: '', secret: { title: '', username: '', password: '', notes: '' }, original: '', genLength: 20, reveal: false });
   }
 
+  newApiKey(): void {
+    this.pwEdit.set({ id: '', secret: { title: '', username: '', password: '', notes: '' }, original: '', genLength: 20, reveal: false, apiKey: true, choice: 'none', date: '' });
+  }
+
+  /** The editor's state as text, so a change to the secret or to the expiry counts as unsaved. */
+  pwSnap(secret: Secret, c: { choice: ExpiryChoice; date: string }): string {
+    return JSON.stringify(secret) + '|' + c.choice + '|' + c.date;
+  }
+
+  pwChoice(value: string): void {
+    const pw = this.pwEdit();
+    if (pw) this.pwEdit.set({ ...pw, choice: (EXPIRY_CHOICES as readonly string[]).includes(value) ? (value as ExpiryChoice) : 'none' });
+  }
+
+  pwDate(value: string): void {
+    const pw = this.pwEdit();
+    if (pw) this.pwEdit.set({ ...pw, date: value });
+  }
+
   pwDirty(): boolean {
     const pw = this.pwEdit();
-    return !!pw && JSON.stringify(pw.secret) !== pw.original && (pw.id !== '' || JSON.stringify(pw.secret) !== JSON.stringify({ title: '', username: '', password: '', notes: '' }));
+    if (!pw) return false;
+    const now = this.pwSnap(pw.secret, { choice: pw.choice ?? 'none', date: pw.date ?? '' });
+    const blank = this.pwSnap({ title: '', username: '', password: '', notes: '' }, { choice: 'none', date: '' });
+    return now !== pw.original && (pw.id !== '' || now !== blank);
   }
 
   closePassword = (): void => {
@@ -2279,11 +2333,16 @@ export class MyDataPage implements OnInit, OnDestroy {
     const key = this.key();
     const pw = this.pwEdit();
     if (!key || !pw) return;
-    if (!pw.id && this.refuseIn(this.currentParent(), { kind: 'password' })) return;
+    if (!pw.id && this.refuseIn(this.currentParent(), { kind: pw.apiKey ? 'apikey' : 'password' })) return;
+    const expires = pw.apiKey ? expiryFor(pw.choice ?? 'none', new Date(), pw.date ?? '') : null;
+    if (expires === undefined) {
+      this.message.set(t('vault.expiryDateNeeded'));
+      return;
+    }
     this.busy.set(true);
     try {
       const sealed = await encryptText(key, JSON.stringify(pw.secret));
-      await this.api.request(SAVE_VAULT_ENTRY, { id: pw.id || null, parentId: pw.id ? null : this.currentParent(), iv: sealed.iv, ct: sealed.ct });
+      await this.api.request(SAVE_VAULT_ENTRY, { id: pw.id || null, parentId: pw.id ? null : this.currentParent(), iv: sealed.iv, ct: sealed.ct, apiKey: !!pw.apiKey, expiresOn: expires });
       this.pwEdit.set(null);
       this.message.set(t('vault.saved'));
       await this.load();

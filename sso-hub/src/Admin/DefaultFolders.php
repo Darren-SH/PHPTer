@@ -15,7 +15,7 @@ use RuntimeException;
 final class DefaultFolders
 {
     /** Same choices as a vault folder's contents in the web app. */
-    public const CONTAINS = ['any', 'password', 'otp', 'ssh', 'txt', 'md'];
+    public const CONTAINS = ['any', 'password', 'apikey', 'otp', 'ssh', 'txt', 'md'];
     public const MAX_FOLDERS = 50;
     private const MAX_NAME = 60;
 

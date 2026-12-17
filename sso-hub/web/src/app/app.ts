@@ -2,6 +2,10 @@ import { Component, OnInit, inject, signal } from '@angular/core';
 import { RouterLink, RouterOutlet } from '@angular/router';
 import { ViewerService } from './viewer';
 import { LOCALES, Locale, TranslatePipe, locale, setLocale } from './i18n';
+import versionFile from '../version.json';
+
+/** The release version, from version.json. Bump it in every PR; the footer shows it so a deploy can be checked. */
+export const APP_VERSION: number = versionFile.version;
 
 /** Every page: a menu with Admin (for admins) and Sign out. */
 @Component({
@@ -37,6 +41,7 @@ import { LOCALES, Locale, TranslatePipe, locale, setLocale } from './i18n';
       </div>
     </header>
     <main><router-outlet /></main>
+    <footer class="foot" [attr.data-version]="version">{{ 'app.version' | t: { version } }}</footer>
   `,
   styles: [`
     /* Menu colours follow the system setting. */
@@ -59,6 +64,7 @@ import { LOCALES, Locale, TranslatePipe, locale, setLocale } from './i18n';
     .dropdown a, .dropdown button.link { color: var(--menu-link); text-align: left; background: none; border: 0; padding: 0.3rem 0; font: inherit; cursor: pointer; text-decoration: none; }
     .who { margin: 0; font-size: 0.9rem; color: var(--menu-mute); }
     .lang { display: flex; flex-direction: column; font-size: 0.9rem; color: var(--menu-mute); }
+    .foot { margin-top: 2rem; padding: 0.5rem 1rem; font-size: 0.8rem; color: var(--menu-mute); text-align: right; }
   `],
 })
 export class App implements OnInit {
@@ -66,6 +72,7 @@ export class App implements OnInit {
   readonly open = signal(false);
   readonly locale = locale;
   readonly locales = LOCALES;
+  readonly version = APP_VERSION;
 
   async ngOnInit(): Promise<void> {
     await this.viewer.load();

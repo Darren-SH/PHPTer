@@ -81,9 +81,9 @@ export const COMPLETE_EXPECTED_SIGN_IN = `mutation($input: TagProofInput!) { com
 export const CONTINUE_WITH_SESSION = `mutation($requestId: ID!) { continueWithSession(requestId: $requestId) { signedIn redirectUrl } }`;
 
 export const VAULT_CHECK = `query { vaultCheck { iv ct } }`;
-export const VAULT_ENTRIES = `query($offset: Int, $limit: Int) { vaultEntries(offset: $offset, limit: $limit) { total items { id parentId iv ct } } }`;
+export const VAULT_ENTRIES = `query($offset: Int, $limit: Int) { vaultEntries(offset: $offset, limit: $limit) { total items { id parentId iv ct apiKey expiresOn } } }`;
 export const SET_VAULT_CHECK = `mutation($iv: String!, $ct: String!) { setVaultCheck(iv: $iv, ct: $ct) }`;
-export const SAVE_VAULT_ENTRY = `mutation($id: ID, $parentId: ID, $iv: String!, $ct: String!) { saveVaultEntry(id: $id, parentId: $parentId, iv: $iv, ct: $ct) { id parentId iv ct } }`;
+export const SAVE_VAULT_ENTRY = `mutation($id: ID, $parentId: ID, $iv: String!, $ct: String!, $apiKey: Boolean, $expiresOn: String) { saveVaultEntry(id: $id, parentId: $parentId, iv: $iv, ct: $ct, apiKey: $apiKey, expiresOn: $expiresOn) { id parentId iv ct apiKey expiresOn } }`;
 export const MOVE_VAULT_ENTRY = `mutation($id: ID!, $parentId: ID) { moveVaultEntry(id: $id, parentId: $parentId) }`;
 export const DELETE_VAULT_ENTRY = `mutation($id: ID!) { deleteVaultEntry(id: $id) }`;
 

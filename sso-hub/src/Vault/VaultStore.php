@@ -58,7 +58,7 @@ final class VaultStore
         $total = (int) $count->fetchColumn();
 
         $stmt = $this->pdo->prepare(
-            'SELECT id, parent_id, iv, ct FROM vault_entries WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ' . $limit . ' OFFSET ' . $offset
+            'SELECT id, parent_id, iv, ct, api_key, expires_on FROM vault_entries WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ' . $limit . ' OFFSET ' . $offset
         );
         $stmt->execute([$userId]);
 
@@ -69,6 +69,8 @@ final class VaultStore
                 'parentId' => $r['parent_id'] === null ? null : (string) $r['parent_id'],
                 'iv' => (string) $r['iv'],
                 'ct' => (string) $r['ct'],
+                'apiKey' => (int) $r['api_key'] === 1,
+                'expiresOn' => $r['expires_on'] === null ? null : (string) $r['expires_on'],
             ], $stmt->fetchAll()),
         ];
     }
@@ -77,11 +79,12 @@ final class VaultStore
      * Creates or changes an entry. A new entry goes in the root (null) or in a folder the user owns. An existing entry
      * keeps its folder: use move() to change it.
      *
-     * @return array{id: string, parentId: ?string, iv: string, ct: string}
+     * @return array{id: string, parentId: ?string, iv: string, ct: string, apiKey: bool, expiresOn: ?string}
      */
-    public function save(string $userId, ?string $id, string $iv, string $ct, ?string $parentId = null): array
+    public function save(string $userId, ?string $id, string $iv, string $ct, ?string $parentId = null, bool $apiKey = false, ?string $expiresOn = null): array
     {
         $this->assertCipher($iv, $ct);
+        $this->assertExpiry($apiKey, $expiresOn);
         $now = $this->clock->nowMs();
         if ($id === null && $parentId !== null) {
             $this->requireFolder($userId, $parentId);
@@ -97,11 +100,11 @@ final class VaultStore
             if ($id === null) {
                 $id = Tokens::random(16);
                 $this->pdo->prepare(
-                    'INSERT INTO vault_entries (id, user_id, parent_id, iv, ct, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-                )->execute([$id, $userId, $parentId, $iv, $ct, $now, $now]);
+                    'INSERT INTO vault_entries (id, user_id, parent_id, iv, ct, created_at, updated_at, api_key, expires_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                )->execute([$id, $userId, $parentId, $iv, $ct, $now, $now, $apiKey ? 1 : 0, $expiresOn]);
             } else {
-                $update = $this->pdo->prepare('UPDATE vault_entries SET iv = ?, ct = ?, updated_at = ? WHERE id = ? AND user_id = ?');
-                $update->execute([$iv, $ct, $now, $id, $userId]);
+                $update = $this->pdo->prepare('UPDATE vault_entries SET iv = ?, ct = ?, updated_at = ?, api_key = ?, expires_on = ? WHERE id = ? AND user_id = ?');
+                $update->execute([$iv, $ct, $now, $apiKey ? 1 : 0, $expiresOn, $id, $userId]);
                 if ($update->rowCount() !== 1) {
                     throw new InvalidArgumentException(Lang::t('vault.entryMissing'));
                 }
@@ -119,7 +122,14 @@ final class VaultStore
         $stored->execute([$id, $userId]);
         $folder = $stored->fetchColumn();
 
-        return ['id' => $id, 'parentId' => $folder === false || $folder === null ? null : (string) $folder, 'iv' => $iv, 'ct' => $ct];
+        return [
+            'id' => $id,
+            'parentId' => $folder === false || $folder === null ? null : (string) $folder,
+            'iv' => $iv,
+            'ct' => $ct,
+            'apiKey' => $apiKey,
+            'expiresOn' => $expiresOn,
+        ];
     }
 
     /** Moves an entry to the root (null) or into a folder the user owns. */
@@ -180,6 +190,20 @@ final class VaultStore
     }
 
     /** AES-GCM with a 12-byte IV, base64url. Limits keep a single entry well under the request body limit. */
+    /** An expiry is only for an API key, and must be a real calendar date (YYYY-MM-DD). */
+    private function assertExpiry(bool $apiKey, ?string $expiresOn): void
+    {
+        if ($expiresOn === null) {
+            return;
+        }
+        if (!$apiKey) {
+            throw new InvalidArgumentException('Only an API key can have an expiry date.');
+        }
+        if (!preg_match('/\A(\d{4})-(\d{2})-(\d{2})\z/', $expiresOn, $m) || !checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+            throw new InvalidArgumentException('The expiry date must be a date as YYYY-MM-DD.');
+        }
+    }
+
     private function assertCipher(string $iv, string $ct): void
     {
         if (!preg_match('/\A[A-Za-z0-9_-]{16}\z/', $iv) || !preg_match('/\A[A-Za-z0-9_-]{8,16000}\z/', $ct)) {

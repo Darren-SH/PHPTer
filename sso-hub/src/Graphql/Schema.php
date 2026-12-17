@@ -82,6 +82,8 @@ final class Schema
                 'parentId' => Type::id(),
                 'iv' => Type::nonNull(Type::string()),
                 'ct' => Type::nonNull(Type::string()),
+                'apiKey' => Type::nonNull(Type::boolean()),
+                'expiresOn' => Type::string(),
             ],
         ]);
 
@@ -908,6 +910,8 @@ final class Schema
                         'iv' => Type::nonNull(Type::string()),
                         'ct' => Type::nonNull(Type::string()),
                         'parentId' => Type::id(),
+                        'apiKey' => Type::boolean(),
+                        'expiresOn' => Type::string(),
                     ],
                     'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
                         $userId = $this->requireSession($ctx);
@@ -918,6 +922,8 @@ final class Schema
                             (string) $args['iv'],
                             (string) $args['ct'],
                             isset($args['parentId']) ? (string) $args['parentId'] : null,
+                            (bool) ($args['apiKey'] ?? false),
+                            isset($args['expiresOn']) ? (string) $args['expiresOn'] : null,
                         ));
                     },
                 ],

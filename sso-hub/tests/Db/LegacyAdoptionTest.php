@@ -30,6 +30,7 @@ final class LegacyAdoptionTest extends TestCase
     private const LOG_DEDUPE = '0009_log_dedupe.sql';
     private const LOG_SOURCES = '0010_log_sources.sql';
     private const INVITE_DEFAULTS = '0011_invite_default_folders.sql';
+    private const API_KEY = '0014_api_key_expiry.sql';
 
     private string $scratch;
     private ?PDO $pdo = null;
@@ -60,7 +61,7 @@ final class LegacyAdoptionTest extends TestCase
         $this->open();
         $migrator = new Migrator($this->pdo, self::REAL_MIGRATIONS);
 
-        $this->assertSame([self::BASELINE, self::PRELOADED, self::SSH, self::BACKUP, self::MYDATA, self::PURPOSE, self::ITEMS, self::LOG_EVENTS, self::LOG_DEDUPE, self::LOG_SOURCES, self::INVITE_DEFAULTS], $migrator->migrate());
+        $this->assertSame([self::BASELINE, self::PRELOADED, self::SSH, self::BACKUP, self::MYDATA, self::PURPOSE, self::ITEMS, self::LOG_EVENTS, self::LOG_DEDUPE, self::LOG_SOURCES, self::INVITE_DEFAULTS, self::API_KEY], $migrator->migrate());
         $this->assertSame([], $migrator->adoptedByLastRun());
         $this->assertTrue($this->tableExists('websites'));
         $this->assertTrue($this->tableExists('preloaded_keys'));
@@ -88,11 +89,13 @@ final class LegacyAdoptionTest extends TestCase
         // Migration 0011 is not in the legacy chain: the live hub has none of its columns yet.
         $this->pdo->exec('ALTER TABLE registration_invites DROP COLUMN defaults_applied');
         $this->pdo->exec('ALTER TABLE registration_invites DROP COLUMN default_folders');
+        $this->pdo->exec('ALTER TABLE vault_entries DROP COLUMN expires_on');
+        $this->pdo->exec('ALTER TABLE vault_entries DROP COLUMN api_key');
         $this->insertLegacyRows(Migrator::LEGACY_CHAIN);
         $tablesBefore = $this->tableNames();
 
         $migrator = new Migrator($this->pdo, self::REAL_MIGRATIONS);
-        $this->assertSame([self::PRELOADED, self::SSH, self::BACKUP, self::MYDATA, self::PURPOSE, self::ITEMS, self::LOG_EVENTS, self::LOG_DEDUPE, self::LOG_SOURCES, self::INVITE_DEFAULTS], $migrator->migrate(), 'only the new migrations are applied; the baseline is not run again');
+        $this->assertSame([self::PRELOADED, self::SSH, self::BACKUP, self::MYDATA, self::PURPOSE, self::ITEMS, self::LOG_EVENTS, self::LOG_DEDUPE, self::LOG_SOURCES, self::INVITE_DEFAULTS, self::API_KEY], $migrator->migrate(), 'only the new migrations are applied; the baseline is not run again');
         $this->assertSame([self::BASELINE], $migrator->adoptedByLastRun());
         $expected = array_merge($tablesBefore, ['preloaded_keys', 'ssh_keys', 'my_data_items', 'log_events', 'log_sources', 'log_ingested']);
         sort($expected);
@@ -104,7 +107,7 @@ final class LegacyAdoptionTest extends TestCase
         foreach (Migrator::LEGACY_CHAIN as $name) {
             $this->assertSame('applied', $byName[$name], $name . ' must show as applied');
         }
-        $this->assertCount(24, $states);
+        $this->assertCount(25, $states);
         $notes = array_column($states, 'note', 'name');
         $this->assertSame('adopted, not run', $notes[self::BASELINE]);
         $this->assertSame([], $migrator->migrate(), 'a second run adopts and applies nothing');
