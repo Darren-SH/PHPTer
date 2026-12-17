@@ -242,7 +242,7 @@ async function decodeLocally(file: File): Promise<{ text: string | null; error: 
                 </label>
               </div>
               @if (view() === 'list') {
-                <table (keydown)="typeAhead($event)">
+                <table (keydown)="rowKey($event); typeAhead($event)">
                   <thead><tr>
                     <th scope="col" class="check-col"><label class="check"><input type="checkbox" [checked]="allChecked()" [indeterminate]="someChecked()" (change)="toggleAll()" [attr.aria-label]="'mydata.selectAll' | t"></label></th>
                     <th scope="col">{{ 'mydata.name' | t }}</th><th scope="col" class="cols-hide">{{ 'mydata.size' | t }}</th><th scope="col" class="cols-hide">{{ 'mydata.updated' | t }}</th>
@@ -565,11 +565,11 @@ async function decodeLocally(file: File): Promise<{ text: string | null; error: 
           <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="pick-title" aria-describedby="pick-items pick-note" (click)="$event.stopPropagation()" (keydown.escape)="closeMove()">
             <h2 id="pick-title">{{ pickerTitle(mv.length) }}</h2>
             <p id="pick-note" class="hint">{{ 'mydata.pickerNote' | t }}</p>
-            <ul id="pick-items" class="picker" role="tree" [attr.aria-label]="'mydata.moveTitle' | t">
-              @for (f of destinations(); track f.id ?? 'home') {
+            <ul id="pick-items" class="picker" role="tree" [attr.aria-label]="'mydata.moveTitle' | t" (keydown)="treeKey($event)">
+              @for (f of destinations(); track f.id ?? 'home'; let i = $index) {
                 <li role="none">
                   <button type="button" role="treeitem" class="tree-item" [attr.aria-level]="f.depth + 1" [attr.aria-selected]="chosen() !== undefined && chosen()?.id === f.id ? 'true' : 'false'"
-                          [attr.aria-current]="isCurrentFolder(f) ? 'location' : null" [attr.aria-labelledby]="'pk-' + (f.id ?? 'home')" [style.padding-left.px]="f.depth * 14 + 8" (click)="chooseDestination(f)">
+                          [attr.aria-current]="isCurrentFolder(f) ? 'location' : null" [attr.aria-labelledby]="'pk-' + (f.id ?? 'home')" [style.padding-left.px]="f.depth * 14 + 8" (click)="chooseDestination(f)" (focus)="treeIndex.set(i)" [attr.tabindex]="i === treeIndex() ? 0 : -1">
                     <span [id]="'pk-' + (f.id ?? 'home')">{{ f.label }}</span>
                   </button>
                 </li>
@@ -851,6 +851,8 @@ export class MyDataPage implements OnInit, OnDestroy {
   readonly moving = signal<Item[] | null>(null);
   readonly chosen = signal<Destination | undefined>(undefined);
   readonly destinations = signal<Destination[]>([]);
+  /** The folder the Move tree's single Tab stop is on. Arrow keys move it. */
+  readonly treeIndex = signal(0);
   /** Items ticked in the list. Keys are kind:id. */
   readonly checked = signal<ReadonlySet<string>>(new Set());
   readonly anchor = signal<string | null>(null);
@@ -1772,6 +1774,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     this.moving.set(list);
     this.chosen.set(undefined);
     this.destinations.set(this.destinationsFor(list));
+    this.treeIndex.set(0);
     this.focusCancel('pick-cancel');
   }
 
@@ -1782,6 +1785,33 @@ export class MyDataPage implements OnInit, OnDestroy {
   /** Picks a destination; Move here commits it. */
   chooseDestination(dest: Destination): void {
     this.chosen.set(dest);
+  }
+
+  /** Arrow keys, Home and End move between folders in the Move tree. Enter or Space chooses (the button's click). */
+  treeKey(event: KeyboardEvent): void {
+    const count = this.destinations().length;
+    let next: number | null = null;
+    if (event.key === 'ArrowDown') next = this.treeIndex() + 1;
+    else if (event.key === 'ArrowUp') next = this.treeIndex() - 1;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = count - 1;
+    if (next === null || count === 0) return;
+    event.preventDefault();
+    next = Math.max(0, Math.min(count - 1, next));
+    this.treeIndex.set(next);
+    const buttons = (event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('button[role="treeitem"]');
+    buttons[next]?.focus();
+  }
+
+  /** Up and Down move between item rows in the list view. */
+  rowKey(event: KeyboardEvent): void {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    const row = (event.target as HTMLElement).closest('tr.item-row');
+    if (!row) return;
+    event.preventDefault();
+    const rows = Array.from((event.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('tbody tr.item-row'));
+    const i = rows.indexOf(row as HTMLElement);
+    rows[event.key === 'ArrowDown' ? i + 1 : i - 1]?.focus();
   }
 
   closeMove(): void {
