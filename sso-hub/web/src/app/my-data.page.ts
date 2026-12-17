@@ -204,10 +204,10 @@ async function decodeLocally(file: File): Promise<{ text: string | null; error: 
           }
 
           <nav class="crumbs" [attr.aria-label]="'mydata.location' | t">
-            <button type="button" class="link" (click)="goTo(-1)">{{ 'mydata.home' | t }}</button>
+            <button type="button" class="link" (click)="goTo(-1)" (dragover)="dragOver($event)" (drop)="dropOn(null, $event)">{{ 'mydata.home' | t }}</button>
             @for (c of folder(); track c.id; let i = $index) {
               <span class="mute" aria-hidden="true">›</span>
-              <button type="button" class="link" [attr.aria-current]="i === folder().length - 1 ? 'page' : null" (click)="goTo(i)">{{ c.name }}</button>
+              <button type="button" class="link" [attr.aria-current]="i === folder().length - 1 ? 'page' : null" (click)="goTo(i)" (dragover)="dragOver($event)" (drop)="dropOn(c.id, $event)">{{ c.name }}</button>
             }
           </nav>
 
@@ -216,10 +216,11 @@ async function decodeLocally(file: File): Promise<{ text: string | null; error: 
           <div class="body">
             <nav class="tree" [attr.aria-label]="'mydata.folders' | t">
               <ul>
-                <li><button type="button" [attr.aria-current]="folder().length === 0 ? 'true' : null" (click)="goTo(-1)"><svg class="ico folder" aria-hidden="true"><use href="#i-folder"/></svg>{{ 'mydata.home' | t }}</button></li>
+                <li><button type="button" [attr.aria-current]="folder().length === 0 ? 'true' : null" (click)="goTo(-1)" (dragover)="dragOver($event)" (drop)="dropOn(null, $event)"><svg class="ico folder" aria-hidden="true"><use href="#i-folder"/></svg>{{ 'mydata.home' | t }}</button></li>
+                <li><button type="button" [attr.aria-current]="recentOnly() ? 'true' : null" (click)="showRecent()">{{ 'mydata.recent' | t }}</button></li>
                 @for (node of tree(); track node.id) {
                   <li [style.padding-left.px]="node.depth * 14">
-                    <button type="button" [attr.aria-current]="currentId() === node.id ? 'true' : null" (click)="openFolderNode(node.id)"><svg class="ico folder" aria-hidden="true"><use href="#i-folder"/></svg>{{ node.name }}</button>
+                    <button type="button" [attr.aria-current]="currentId() === node.id ? 'true' : null" (click)="openFolderNode(node.id)" (dragover)="dragOver($event)" (drop)="dropOn(node.id, $event)"><svg class="ico folder" aria-hidden="true"><use href="#i-folder"/></svg>{{ node.name }}</button>
                   </li>
                 }
               </ul>
@@ -231,19 +232,25 @@ async function decodeLocally(file: File): Promise<{ text: string | null; error: 
                   <button type="button" [attr.aria-pressed]="view() === 'list'" (click)="setView('list')">{{ 'mydata.viewList' | t }}</button>
                   <button type="button" [attr.aria-pressed]="view() === 'tiles'" (click)="setView('tiles')">{{ 'mydata.viewTiles' | t }}</button>
                 </div>
+                <label class="sort-label">{{ 'mydata.sortBy' | t }}
+                  <select name="sort" (change)="setSort(val($event))">
+                    @for (k of sortKeys; track k) { <option [value]="k" [selected]="k === sortKey()">{{ 'mydata.sort.' + k | t }}</option> }
+                  </select>
+                </label>
+                <button type="button" class="secondary" [attr.aria-pressed]="sortDesc()" (click)="toggleSortDir()">{{ 'mydata.sortReverse' | t }}</button>
                 <label class="filter-label">{{ 'mydata.filter' | t }}
                   <input type="search" name="filter" autocomplete="off" [placeholder]="'mydata.filterPlaceholder' | t" [value]="nameFilter()" (input)="nameFilter.set(val($event))" (keydown.escape)="nameFilter.set('')">
                 </label>
               </div>
               @if (view() === 'list') {
-                <table>
+                <table (keydown)="typeAhead($event)">
                   <thead><tr>
                     <th scope="col" class="check-col"><label class="check"><input type="checkbox" [checked]="allChecked()" [indeterminate]="someChecked()" (change)="toggleAll()" [attr.aria-label]="'mydata.selectAll' | t"></label></th>
                     <th scope="col">{{ 'mydata.name' | t }}</th><th scope="col" class="cols-hide">{{ 'mydata.size' | t }}</th><th scope="col" class="cols-hide">{{ 'mydata.updated' | t }}</th>
                   </tr></thead>
                   <tbody>
                     @for (it of visibleItems(); track it.kind + it.id) {
-                      <tr class="item-row" tabindex="0" [attr.aria-selected]="isSelected(it)" [class.selected]="isSelected(it)" [class.expired]="expired(it)"
+                      <tr class="item-row" tabindex="0" draggable="true" (dragstart)="dragStart(it, $event)" (dragend)="dragEnd()" [attr.aria-selected]="isSelected(it)" [class.selected]="isSelected(it)" [class.expired]="expired(it)"
                           (click)="select(it)" (dblclick)="openItem(it)" (keydown.enter)="openItem(it)" (keydown.space)="rowSpace(it, $event)" [title]="it.note">
                         <td class="check-col" (click)="$event.stopPropagation()"><label class="check"><input type="checkbox" [checked]="isChecked(it)" [attr.aria-label]="selectLabel(it)" (click)="rowCheck(it, $event)"></label></td>
                         <td><span class="visually-hidden">{{ kindLabel(it) }} </span><svg class="ico" [class.folder]="it.kind === 'folder'" aria-hidden="true"><use [attr.href]="'#' + iconId(it)"/></svg>{{ it.ok ? it.name : ('mydata.unreadable' | t) }}@if (expired(it)) { <span class="expired-tag">{{ 'mydata.expiredTag' | t }}</span> }</td>
@@ -251,7 +258,7 @@ async function decodeLocally(file: File): Promise<{ text: string | null; error: 
                         <td class="cols-hide mute">{{ it.updatedAt ? date(it.updatedAt) : '' }}</td>
                       </tr>
                     } @empty {
-                      <tr><td colspan="4" class="mute">{{ loading() ? ('common.loading' | t) : (nameFilter().trim() && items().length > 0 ? ('mydata.noMatches' | t) : ('mydata.empty' | t)) }}</td></tr>
+                      <tr><td colspan="4" class="mute">{{ loading() ? ('common.loading' | t) : (nameFilter().trim() && items().length > 0 ? ('mydata.noMatches' | t) : (recentOnly() ? ('mydata.recentEmpty' | t) : ('mydata.empty' | t))) }}</td></tr>
                     }
                   </tbody>
                 </table>
@@ -260,7 +267,7 @@ async function decodeLocally(file: File): Promise<{ text: string | null; error: 
                   @for (it of visibleItems(); track it.kind + it.id) {
                     <li class="tile-wrap">
                       <label class="check tile-check"><input type="checkbox" [checked]="isChecked(it)" [attr.aria-label]="selectLabel(it)" (click)="rowCheck(it, $event)"></label>
-                      <button type="button" class="tile" [attr.aria-selected]="isSelected(it)" [class.selected]="isSelected(it)" [class.expired]="expired(it)" [title]="it.note"
+                      <button type="button" class="tile" draggable="true" (dragstart)="dragStart(it, $event)" (dragend)="dragEnd()" [attr.aria-selected]="isSelected(it)" [class.selected]="isSelected(it)" [class.expired]="expired(it)" [title]="it.note"
                               (click)="select(it)" (dblclick)="openItem(it)" (keydown.enter)="openItem(it)">
                         <svg class="ico big" [class.folder]="it.kind === 'folder'" aria-hidden="true"><use [attr.href]="'#' + iconId(it)"/></svg>
                         <span class="tile-name"><span class="visually-hidden">{{ kindLabel(it) }} </span>{{ it.ok ? it.name : ('mydata.unreadable' | t) }}@if (expired(it)) { <span class="expired-tag">{{ 'mydata.expiredTag' | t }}</span> }</span>
@@ -305,6 +312,9 @@ async function decodeLocally(file: File): Promise<{ text: string | null; error: 
                 <h2>{{ s.ok ? s.name : ('mydata.unreadable' | t) }}</h2>
                 @if (s.note) {
                   <div class="note-box"><strong>{{ 'mydata.noteHeading' | t }}</strong><p>{{ s.note }}</p></div>
+                }
+                @if (s.kind === 'password' && s.ok) {
+                  <p><button type="button" class="secondary" (click)="copyUsername(s)">{{ 'vault.copyUsername' | t }}</button></p>
                 }
                 <dl>
                   <dt>{{ 'mydata.kind' | t }}</dt><dd>{{ s.badge }}</dd>
@@ -892,10 +902,21 @@ export class MyDataPage implements OnInit, OnDestroy {
   readonly perItem = computed(() => (this.checked().size === 0 ? this.selected() : null));
   readonly checkedItems = computed<Item[]>(() => this.items().filter((i) => this.checked().has(keyOf(i))));
   /** Items whose name contains the filter text, case ignored. The filter only narrows the list; checks and actions still use every item. */
+  readonly sortKeys = ['name', 'type', 'modified'] as const;
+  readonly sortKey = signal<'name' | 'type' | 'modified'>('name');
+  readonly sortDesc = signal(false);
+  /** Items opened this session, newest first. Kept in memory only, so decrypted names are not written to storage. */
+  readonly recentOnly = signal(false);
+  private readonly recentList = signal<Item[]>([]);
+  private dragging: Item[] = [];
+  private typed = '';
+  private typedAt = 0;
+
   readonly visibleItems = computed<Item[]>(() => {
     const q = this.nameFilter().trim().toLocaleLowerCase();
-    const list = this.items();
-    return q ? list.filter((i) => i.ok && i.name.toLocaleLowerCase().includes(q)) : list;
+    const base = this.recentOnly() ? this.recentList() : this.items();
+    const list = q ? base.filter((i) => i.ok && i.name.toLocaleLowerCase().includes(q)) : base;
+    return this.sorted(list);
   });
   readonly allChecked = computed(() => {
     const list = this.visibleItems();
@@ -1175,6 +1196,7 @@ export class MyDataPage implements OnInit, OnDestroy {
   }
 
   goTo(index: number): void {
+    this.recentOnly.set(false);
     this.folder.update((f) => f.slice(0, index + 1));
     this.clearChecks();
     this.nameFilter.set('');
@@ -1300,6 +1322,7 @@ export class MyDataPage implements OnInit, OnDestroy {
   select(item: Item): void {
     this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     this.selected.set(item);
+    this.noteRecent(item);
     this.stopOtp();
     if (item.kind === 'otp') this.startOtp(item);
     if (typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches) {
@@ -1414,6 +1437,7 @@ export class MyDataPage implements OnInit, OnDestroy {
 
   /** Opens a folder from the tree: its breadcrumb is every folder from the top down to it. */
   openFolderNode(id: string): void {
+    this.recentOnly.set(false);
     this.clearChecks();
     this.nameFilter.set('');
     const byId = new Map(this.tree().map((n) => [n.id, n]));
@@ -1728,6 +1752,110 @@ export class MyDataPage implements OnInit, OnDestroy {
   }
 
   /** Moves each item to the chosen folder, then clears the ticks. A folder cannot go into itself (the server checks). */
+  /** Moves items to a folder (null is Home), one request each. */
+  private async sendMoves(list: Item[], destId: string | null): Promise<void> {
+    for (const item of list) {
+      const mutation = item.kind === 'password' || item.kind === 'otp' ? MOVE_VAULT_ENTRY : item.kind === 'ssh' ? MOVE_SSH_KEY : MOVE_MY_DATA_ITEM;
+      await this.api.request(mutation, { id: item.id, parentId: destId });
+    }
+  }
+
+  setSort(value: string): void {
+    if ((this.sortKeys as readonly string[]).includes(value)) this.sortKey.set(value as 'name' | 'type' | 'modified');
+  }
+
+  toggleSortDir(): void {
+    this.sortDesc.update((d) => !d);
+  }
+
+  /** Folders first, then by the chosen key. */
+  private sorted(list: Item[]): Item[] {
+    const dir = this.sortDesc() ? -1 : 1;
+    const key = this.sortKey();
+    const cmp = (a: Item, b: Item): number => {
+      if (key === 'modified') return (a.updatedAt - b.updatedAt) * dir;
+      if (key === 'type') return (this.kindLabel(a).localeCompare(this.kindLabel(b)) || a.name.localeCompare(b.name, undefined, { numeric: true })) * dir;
+      return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) * dir;
+    };
+    return [...list].sort((a, b) => (a.kind === 'folder' ? 0 : 1) - (b.kind === 'folder' ? 0 : 1) || cmp(a, b));
+  }
+
+  /** Focuses the first row whose name starts with the letters typed quickly. Ignored while a field has focus. */
+  typeAhead(event: KeyboardEvent): void {
+    if (event.key.length !== 1 || event.key === ' ' || event.ctrlKey || event.metaKey || event.altKey) return;
+    if ((event.target as HTMLElement).closest('input,textarea,select')) return;
+    const now = Date.now();
+    this.typed = (now - this.typedAt > 800 ? '' : this.typed) + event.key.toLocaleLowerCase();
+    this.typedAt = now;
+    const index = this.visibleItems().findIndex((i) => i.ok && i.name.toLocaleLowerCase().startsWith(this.typed));
+    if (index < 0) return;
+    event.preventDefault();
+    const rows = (event.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('tbody tr.item-row');
+    rows[index]?.focus();
+  }
+
+  showRecent(): void {
+    this.clearChecks();
+    this.nameFilter.set('');
+    this.recentOnly.set(true);
+  }
+
+  private noteRecent(item: Item): void {
+    const key = keyOf(item);
+    this.recentList.update((list) => [item, ...list.filter((i) => keyOf(i) !== key)].slice(0, 25));
+  }
+
+  /** Drag starts with the ticked items if the dragged row is ticked, otherwise just that item. */
+  dragStart(item: Item, event: DragEvent): void {
+    this.dragging = this.checked().has(keyOf(item)) ? this.checkedItems() : [item];
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+  }
+
+  dragEnd(): void {
+    this.dragging = [];
+  }
+
+  dragOver(event: DragEvent): void {
+    if (this.dragging.length > 0) event.preventDefault();
+  }
+
+  /** Drop on a breadcrumb or tree folder (null is Home). Refused when the folder does not take these items. */
+  async dropOn(destId: string | null, event: DragEvent): Promise<void> {
+    event.preventDefault();
+    const list = this.dragging;
+    this.dragging = [];
+    if (list.length === 0 || this.busy()) return;
+    if (!this.destinationsFor(list).some((d) => d.id === destId)) {
+      this.message.set(t('mydata.dropRefused'));
+      return;
+    }
+    this.busy.set(true);
+    try {
+      await this.sendMoves(list, destId);
+      this.clearChecks();
+      this.message.set(t('mydata.dropped'));
+      await this.load();
+    } catch (error) {
+      this.message.set(messageFor(error));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async copyUsername(item: Item): Promise<void> {
+    const user = this.passwords().find((x) => x.id === item.id)?.secret?.username ?? '';
+    if (!user) {
+      this.message.set(t('vault.noUsername'));
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(user);
+      this.message.set(t('vault.copiedUsername'));
+    } catch {
+      this.message.set(t('vault.copyFailed'));
+    }
+  }
+
   async commitMove(): Promise<void> {
     const list = this.moving();
     const dest = this.chosen();
@@ -1735,10 +1863,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     if (list.some((i) => this.refuseIn(dest.id, this.placedOf(i)))) return;
     this.busy.set(true);
     try {
-      for (const item of list) {
-        const mutation = item.kind === 'password' || item.kind === 'otp' ? MOVE_VAULT_ENTRY : item.kind === 'ssh' ? MOVE_SSH_KEY : MOVE_MY_DATA_ITEM;
-        await this.api.request(mutation, { id: item.id, parentId: dest.id });
-      }
+      await this.sendMoves(list, dest.id);
       this.moving.set(null);
       this.chosen.set(undefined);
       this.clearChecks();
