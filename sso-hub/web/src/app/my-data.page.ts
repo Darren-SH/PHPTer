@@ -4,7 +4,7 @@ import { messageFor } from './errors';
 import { NfcCancelled, nfcSupported, readTagUrl } from './nfc';
 import {
   DELETE_MY_DATA_ITEM, DELETE_SSH_KEY, DELETE_VAULT_ENTRY, MOVE_MY_DATA_ITEM, MOVE_SSH_KEY, MOVE_VAULT_ENTRY,
-  MY_DATA_BODY, MY_DATA_LIST, SAVE_MY_DATA_ITEM, SAVE_SSH_KEY, SAVE_VAULT_ENTRY, SET_VAULT_CHECK, SSH_KEYS,
+  MARK_DEFAULT_FOLDERS_APPLIED, PENDING_DEFAULT_FOLDERS, MY_DATA_BODY, MY_DATA_LIST, SAVE_MY_DATA_ITEM, SAVE_SSH_KEY, SAVE_VAULT_ENTRY, SET_VAULT_CHECK, SSH_KEYS,
   VAULT_CHECK, VAULT_ENTRIES,
 } from './queries';
 import { proofFromTagUrl } from './tag-proof';
@@ -15,7 +15,8 @@ import {
 } from './vault-crypto';
 import { renderMarkdown } from './my-data-md';
 import { generateStandaloneSecret, standaloneKeyWords, standaloneSecretFromWords } from './standalone-backup-key';
-import { generatePassword, PASSWORD_MAX, PASSWORD_MIN } from './password-gen';
+import { generatePassword, passwordStrength, PASSWORD_MAX, PASSWORD_MIN } from './password-gen';
+import { CONTAINS, Contains, parseContains, placedFits, Placed } from './folder-types';
 import { generateKey, importPrivateKey, KEY_TYPES, KeyType } from './sshkey-crypto';
 import { ViewerService } from './viewer';
 import {
@@ -26,9 +27,9 @@ import { codeAt, encodeMigration, groupDigits, readSetup, readSetups, secondsLef
 
 type Cipher = { iv: string; ct: string };
 /** A file's name, note, size and type are sealed together. */
-interface FileSealed { name: string; note: string; size: number; type: 'txt' | 'md' | 'other' }
+interface FileSealed { name: string; note: string; size: number; type: 'txt' | 'md' | 'other'; contains?: Contains }
 interface Row { id: string; parentId: string | null; kind: 'folder' | 'file'; metaIv: string; metaCt: string; createdAt: number; updatedAt: number }
-interface Entry extends Row { name: string; note: string; size: number; type: FileSealed['type'] | 'folder'; ok: boolean }
+interface Entry extends Row { name: string; note: string; size: number; type: FileSealed['type'] | 'folder'; ok: boolean; contains: Contains }
 interface Secret { title: string; username: string; password: string; notes: string }
 /** An authenticator item: the setup values, sealed with the same key as the rest of My Data. */
 interface OtpSecret extends OtpSettings { type: 'otp'; title: string; issuer: string; account: string; secret: string }
@@ -37,12 +38,12 @@ interface SshSealed { privateKey: string; notes: string }
 interface KeyRow { id: string; parentId: string | null; name: string; publicKey: string; iv: string; ct: string; sealed: SshSealed | null }
 type ItemKind = 'folder' | 'file' | 'password' | 'ssh' | 'otp';
 /** One line of the list. Folders and files are inside folders; passwords and SSH keys are listed in the home folder. */
-interface Item { kind: ItemKind; id: string; name: string; note: string; size: number; updatedAt: number; ok: boolean; badge: string }
+interface Item { kind: ItemKind; id: string; name: string; note: string; size: number; updatedAt: number; ok: boolean; badge: string; contains?: Contains }
 interface Editor { isNew: boolean; id: string | null; parentId: string | null; type: 'txt' | 'md'; name: string; note: string; text: string; original: string; preview: boolean }
 interface PwEdit { id: string; secret: Secret; original: string; genLength: number; reveal: boolean }
 interface KeyForm { mode: 'generate' | 'import'; name: string; notes: string; type: KeyType; pem: string }
 interface KeyView { row: KeyRow; notes: string; original: string }
-interface TreeNode { id: string; parentId: string | null; name: string; depth: number }
+interface TreeNode { id: string; parentId: string | null; name: string; depth: number; contains: Contains }
 interface Destination { id: string | null; label: string; depth: number }
 interface OtpForm { paste: string; name: string; issuer: string; error: string; invalid: boolean }
 
@@ -95,19 +96,28 @@ const dec = new TextDecoder();
         }
       } @else {
         <div class="win" [attr.inert]="modalOpen() ? '' : null">
+          <svg class="sprite" aria-hidden="true" focusable="false">
+            <symbol id="i-folder" viewBox="0 0 24 24"><path fill="currentColor" d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.3l2 2.3h8.7A1.5 1.5 0 0 1 21 8.8v8.7a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></symbol>
+            <symbol id="i-file" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.6" d="M6 3h8l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z M14 3v4h4"/></symbol>
+            <symbol id="i-txt" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.6" d="M6 3h8l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z M14 3v4h4 M8.5 12h7 M8.5 15h7 M8.5 18h4"/></symbol>
+            <symbol id="i-md" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.6" d="M6 3h8l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z M14 3v4h4 M7.5 16.5v-6l2 2.5 2-2.5v6 M14.5 10.5v6 M13 15l1.5 1.5L16 15"/></symbol>
+            <symbol id="i-key" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.6" d="M14.5 9.5a4 4 0 1 1-3.6 5.8L4 21v-2.5l1.5-1.5 2 0 0-2 2 0 1.6-1.6A4 4 0 0 1 14.5 9.5z M16.5 7.5h.01"/></symbol>
+            <symbol id="i-otp" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8" fill="none" stroke="currentColor" stroke-width="1.6"/><path fill="none" stroke="currentColor" stroke-width="1.6" d="M12 13V8.5 M10 2.5h4"/></symbol>
+            <symbol id="i-term" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path fill="none" stroke="currentColor" stroke-width="1.6" d="M7 9l3 3-3 3 M12.5 15.5H17"/></symbol>
+          </svg>
           <div class="titlebar"><span class="title">{{ 'mydata.title' | t }}</span></div>
           <div class="toolbar" role="toolbar" [attr.aria-label]="'mydata.title' | t">
             <div class="menu-wrap">
               <button type="button" class="primary" [attr.aria-expanded]="newMenu()" (click)="toggleMenu('new')">{{ 'mydata.new' | t }}</button>
               @if (newMenu()) {
                 <div class="menu" role="menu">
-                  <button type="button" role="menuitem" (click)="menuAction('newFolder')">{{ 'mydata.newFolder' | t }}</button>
-                  <button type="button" role="menuitem" (click)="menuAction('newTxt')">{{ 'mydata.newText' | t }}</button>
-                  <button type="button" role="menuitem" (click)="menuAction('newMd')">{{ 'mydata.newMarkdown' | t }}</button>
-                  <button type="button" role="menuitem" (click)="menuAction('newPassword')">{{ 'mydata.newPassword' | t }}</button>
-                  <button type="button" role="menuitem" (click)="menuAction('newOtp')">{{ 'mydata.newOtp' | t }}</button>
-                  <button type="button" role="menuitem" (click)="menuAction('generateKey')">{{ 'mydata.generateKey' | t }}</button>
-                  <button type="button" role="menuitem" (click)="menuAction('importKey')">{{ 'mydata.importKey' | t }}</button>
+                  @if (fitsHere({ kind: 'folder' })) { <button type="button" role="menuitem" (click)="menuAction('newFolder')">{{ 'mydata.newFolder' | t }}</button> }
+                  @if (fitsHere({ kind: 'file', type: 'txt' })) { <button type="button" role="menuitem" (click)="menuAction('newTxt')">{{ 'mydata.newText' | t }}</button> }
+                  @if (fitsHere({ kind: 'file', type: 'md' })) { <button type="button" role="menuitem" (click)="menuAction('newMd')">{{ 'mydata.newMarkdown' | t }}</button> }
+                  @if (fitsHere({ kind: 'password' })) { <button type="button" role="menuitem" (click)="menuAction('newPassword')">{{ 'mydata.newPassword' | t }}</button> }
+                  @if (fitsHere({ kind: 'otp' })) { <button type="button" role="menuitem" (click)="menuAction('newOtp')">{{ 'mydata.newOtp' | t }}</button> }
+                  @if (fitsHere({ kind: 'ssh' })) { <button type="button" role="menuitem" (click)="menuAction('generateKey')">{{ 'mydata.generateKey' | t }}</button> }
+                  @if (fitsHere({ kind: 'ssh' })) { <button type="button" role="menuitem" (click)="menuAction('importKey')">{{ 'mydata.importKey' | t }}</button> }
                   <label class="menu-item">{{ 'mydata.upload' | t }}<input type="file" hidden (change)="upload($event); newMenu.set(false)"></label>
                 </div>
               }
@@ -180,35 +190,61 @@ const dec = new TextDecoder();
           <div class="body">
             <nav class="tree" [attr.aria-label]="'mydata.folders' | t">
               <ul>
-                <li><button type="button" [attr.aria-current]="folder().length === 0 ? 'true' : null" (click)="goTo(-1)">{{ 'mydata.home' | t }}</button></li>
+                <li><button type="button" [attr.aria-current]="folder().length === 0 ? 'true' : null" (click)="goTo(-1)"><svg class="ico folder" aria-hidden="true"><use href="#i-folder"/></svg>{{ 'mydata.home' | t }}</button></li>
                 @for (node of tree(); track node.id) {
                   <li [style.padding-left.px]="node.depth * 14">
-                    <button type="button" [attr.aria-current]="currentId() === node.id ? 'true' : null" (click)="openFolderNode(node.id)">{{ node.name }}</button>
+                    <button type="button" [attr.aria-current]="currentId() === node.id ? 'true' : null" (click)="openFolderNode(node.id)"><svg class="ico folder" aria-hidden="true"><use href="#i-folder"/></svg>{{ node.name }}</button>
                   </li>
                 }
               </ul>
             </nav>
 
             <section class="files" [attr.aria-label]="'mydata.files' | t">
-              <table>
-                <thead><tr>
-                  <th scope="col" class="check-col"><label class="check"><input type="checkbox" [checked]="allChecked()" [indeterminate]="someChecked()" (change)="toggleAll()" [attr.aria-label]="'mydata.selectAll' | t"></label></th>
-                  <th scope="col">{{ 'mydata.name' | t }}</th><th scope="col" class="cols-hide">{{ 'mydata.size' | t }}</th><th scope="col" class="cols-hide">{{ 'mydata.updated' | t }}</th>
-                </tr></thead>
-                <tbody>
-                  @for (it of items(); track it.kind + it.id) {
-                    <tr class="item-row" tabindex="0" [attr.aria-selected]="isSelected(it)" [class.selected]="isSelected(it)"
-                        (click)="select(it)" (dblclick)="openItem(it)" (keydown.enter)="openItem(it)" (keydown.space)="rowSpace(it, $event)" [title]="it.note">
-                      <td class="check-col" (click)="$event.stopPropagation()"><label class="check"><input type="checkbox" [checked]="isChecked(it)" [attr.aria-label]="selectLabel(it)" (click)="rowCheck(it, $event)"></label></td>
-                      <td><span class="visually-hidden">{{ kindLabel(it) }} </span><span class="type" aria-hidden="true">{{ it.badge }}</span>{{ it.ok ? it.name : ('mydata.unreadable' | t) }}</td>
-                      <td class="cols-hide mute">{{ it.kind === 'file' ? sizeText(it.size) : '' }}</td>
-                      <td class="cols-hide mute">{{ it.updatedAt ? date(it.updatedAt) : '' }}</td>
-                    </tr>
+              <div class="filterbar" role="search">
+                <div class="view-switch" role="group" [attr.aria-label]="'mydata.viewLabel' | t">
+                  <button type="button" [attr.aria-pressed]="view() === 'list'" (click)="setView('list')">{{ 'mydata.viewList' | t }}</button>
+                  <button type="button" [attr.aria-pressed]="view() === 'tiles'" (click)="setView('tiles')">{{ 'mydata.viewTiles' | t }}</button>
+                </div>
+                <label class="filter-label">{{ 'mydata.filter' | t }}
+                  <input type="search" name="filter" autocomplete="off" [placeholder]="'mydata.filterPlaceholder' | t" [value]="nameFilter()" (input)="nameFilter.set(val($event))" (keydown.escape)="nameFilter.set('')">
+                </label>
+              </div>
+              @if (view() === 'list') {
+                <table>
+                  <thead><tr>
+                    <th scope="col" class="check-col"><label class="check"><input type="checkbox" [checked]="allChecked()" [indeterminate]="someChecked()" (change)="toggleAll()" [attr.aria-label]="'mydata.selectAll' | t"></label></th>
+                    <th scope="col">{{ 'mydata.name' | t }}</th><th scope="col" class="cols-hide">{{ 'mydata.size' | t }}</th><th scope="col" class="cols-hide">{{ 'mydata.updated' | t }}</th>
+                  </tr></thead>
+                  <tbody>
+                    @for (it of visibleItems(); track it.kind + it.id) {
+                      <tr class="item-row" tabindex="0" [attr.aria-selected]="isSelected(it)" [class.selected]="isSelected(it)"
+                          (click)="select(it)" (dblclick)="openItem(it)" (keydown.enter)="openItem(it)" (keydown.space)="rowSpace(it, $event)" [title]="it.note">
+                        <td class="check-col" (click)="$event.stopPropagation()"><label class="check"><input type="checkbox" [checked]="isChecked(it)" [attr.aria-label]="selectLabel(it)" (click)="rowCheck(it, $event)"></label></td>
+                        <td><span class="visually-hidden">{{ kindLabel(it) }} </span><svg class="ico" [class.folder]="it.kind === 'folder'" aria-hidden="true"><use [attr.href]="'#' + iconId(it)"/></svg>{{ it.ok ? it.name : ('mydata.unreadable' | t) }}</td>
+                        <td class="cols-hide mute">{{ it.kind === 'file' ? sizeText(it.size) : '' }}</td>
+                        <td class="cols-hide mute">{{ it.updatedAt ? date(it.updatedAt) : '' }}</td>
+                      </tr>
+                    } @empty {
+                      <tr><td colspan="4" class="mute">{{ loading() ? ('common.loading' | t) : (nameFilter().trim() && items().length > 0 ? ('mydata.noMatches' | t) : ('mydata.empty' | t)) }}</td></tr>
+                    }
+                  </tbody>
+                </table>
+              } @else {
+                <ul class="tiles">
+                  @for (it of visibleItems(); track it.kind + it.id) {
+                    <li class="tile-wrap">
+                      <label class="check tile-check"><input type="checkbox" [checked]="isChecked(it)" [attr.aria-label]="selectLabel(it)" (click)="rowCheck(it, $event)"></label>
+                      <button type="button" class="tile" [attr.aria-selected]="isSelected(it)" [class.selected]="isSelected(it)" [title]="it.note"
+                              (click)="select(it)" (dblclick)="openItem(it)" (keydown.enter)="openItem(it)">
+                        <svg class="ico big" [class.folder]="it.kind === 'folder'" aria-hidden="true"><use [attr.href]="'#' + iconId(it)"/></svg>
+                        <span class="tile-name"><span class="visually-hidden">{{ kindLabel(it) }} </span>{{ it.ok ? it.name : ('mydata.unreadable' | t) }}</span>
+                      </button>
+                    </li>
                   } @empty {
-                    <tr><td colspan="4" class="mute">{{ loading() ? ('common.loading' | t) : ('mydata.empty' | t) }}</td></tr>
+                    <li class="mute">{{ loading() ? ('common.loading' | t) : (nameFilter().trim() && items().length > 0 ? ('mydata.noMatches' | t) : ('mydata.empty' | t)) }}</li>
                   }
-                </tbody>
-              </table>
+                </ul>
+              }
             </section>
 
             <aside class="details" [class.sheet]="detailsSheet()" [attr.aria-label]="'mydata.details' | t" (keydown.escape)="detailsSheet() ? closeSheet() : null">
@@ -246,6 +282,9 @@ const dec = new TextDecoder();
                 }
                 <dl>
                   <dt>{{ 'mydata.kind' | t }}</dt><dd>{{ s.badge }}</dd>
+                  @if (s.kind === 'folder') {
+                    <dt>{{ 'mydata.folderContents' | t }}</dt><dd>{{ containsLabel(s.contains ?? 'any') }}</dd>
+                  }
                   @if (s.kind === 'file' || s.kind === 'folder') {
                     <dt>{{ 'mydata.size' | t }}</dt><dd>{{ s.kind === 'file' ? sizeText(s.size) : '' }}</dd>
                     <dt>{{ 'mydata.updated' | t }}</dt><dd>{{ s.updatedAt ? date(s.updatedAt) : '' }}</dd>
@@ -356,15 +395,38 @@ const dec = new TextDecoder();
         </div>
       }
 
+      @if (folderForm(); as ff) {
+        <div class="backdrop" (click)="closeFolderForm()">
+          <form class="dialog" role="dialog" aria-modal="true" [attr.aria-label]="'mydata.newFolder' | t" (click)="$event.stopPropagation()" (submit)="submitFolderForm($event)">
+            <h2>{{ 'mydata.newFolder' | t }}</h2>
+            <label>{{ 'mydata.name' | t }} <input name="folderName" required maxlength="200" [value]="ff.name" (input)="folderForm.set({ ...ff, name: val($event) })"></label>
+            <label>{{ 'mydata.folderContents' | t }}
+              <select name="contains" (change)="folderForm.set({ ...ff, contains: contentsValue($event) })">
+                @for (c of containsOptions; track c) { <option [value]="c" [selected]="c === ff.contains">{{ containsLabel(c) }}</option> }
+              </select>
+            </label>
+            <p class="hint">{{ 'mydata.folderContentsHint' | t }}</p>
+            <p class="row">
+              <button type="submit">{{ 'common.save' | t }}</button>
+              <button type="button" class="secondary" (click)="closeFolderForm()">{{ 'common.cancel' | t }}</button>
+            </p>
+          </form>
+        </div>
+      }
+
       @if (pwEdit(); as pw) {
         <div class="backdrop" (click)="closeGuarded(pwDirty(), closePassword)">
-          <form class="dialog" role="dialog" aria-modal="true" [attr.aria-label]="'vault.editPassword' | t" (click)="$event.stopPropagation()" (submit)="savePassword($event)">
+          <form class="dialog" role="dialog" aria-modal="true" [attr.aria-label]="(pw.id ? 'vault.editPassword' : 'vault.newPassword') | t" (click)="$event.stopPropagation()" (submit)="savePassword($event)">
             <h2>{{ pw.id ? ('vault.editPassword' | t) : ('vault.newPassword' | t) }}</h2>
             <label>{{ 'vault.fieldTitle' | t }} <input name="title" required maxlength="200" [value]="pw.secret.title" (input)="pwField('title', val($event))"></label>
             <label>{{ 'vault.fieldUsername' | t }} <input name="username" maxlength="300" [value]="pw.secret.username" (input)="pwField('username', val($event))"></label>
             <label>{{ 'vault.fieldPassword' | t }}
-              <input name="password" [type]="pw.reveal ? 'text' : 'password'" autocomplete="off" maxlength="2000" [value]="pw.secret.password" (input)="pwField('password', val($event))">
+              <input name="password" [type]="pw.reveal ? 'text' : 'password'" autocomplete="off" maxlength="2000" [value]="pw.secret.password" (input)="pwField('password', val($event))" aria-describedby="pw-strength">
             </label>
+            <p id="pw-strength" class="strength" [attr.data-level]="strengthLevel(pw.secret.password)">
+              <span class="meter" aria-hidden="true"><span></span></span>
+              <span role="status" aria-live="polite">{{ strengthLabel(pw.secret.password) }}</span>
+            </p>
             <p class="row">
               <button type="button" class="secondary" (click)="togglePwReveal()">{{ (pw.reveal ? 'vault.hide' : 'vault.show') | t }}</button>
               <button type="button" class="secondary" (click)="copyPassword()">{{ 'vault.copyPassword' | t }}</button>
@@ -696,6 +758,12 @@ export class MyDataPage implements OnInit, OnDestroy {
   readonly loading = signal(false);
   readonly message = signal('');
   readonly folder = signal<{ id: string; name: string }[]>([]);
+  /** Text typed in the filter box. Cleared when the folder changes. */
+  readonly nameFilter = signal('');
+  /** The New folder dialog: its name and what it may hold. */
+  readonly folderForm = signal<{ name: string; contains: Contains } | null>(null);
+  /** How the file list is drawn: a table (list) or large icons (tiles). Remembered on this device. */
+  readonly view = signal<'list' | 'tiles'>(localStorage.getItem('phpter.mydata.view') === 'tiles' ? 'tiles' : 'list');
   readonly entries = signal<Entry[]>([]);
   readonly passwords = signal<PwRow[]>([]);
   readonly keys = signal<KeyRow[]>([]);
@@ -738,7 +806,9 @@ export class MyDataPage implements OnInit, OnDestroy {
   });
   readonly statusText = computed(() => {
     const n = this.items().length;
-    const count = n === 1 ? t('mydata.countOne') : t('mydata.countMany', { count: n });
+    const count = this.nameFilter().trim()
+      ? t('mydata.countFiltered', { shown: this.visibleItems().length, count: n })
+      : n === 1 ? t('mydata.countOne') : t('mydata.countMany', { count: n });
     return this.selected() ? `${count} · ${t('mydata.selectedCount', { count: 1 })}` : count;
   });
   readonly backupMode = signal<'backup' | 'restore' | null>(null);
@@ -757,12 +827,18 @@ export class MyDataPage implements OnInit, OnDestroy {
   /** The item the per-item buttons act on. They hide while anything is ticked. */
   readonly perItem = computed(() => (this.checked().size === 0 ? this.selected() : null));
   readonly checkedItems = computed<Item[]>(() => this.items().filter((i) => this.checked().has(keyOf(i))));
-  readonly allChecked = computed(() => {
+  /** Items whose name contains the filter text, case ignored. The filter only narrows the list; checks and actions still use every item. */
+  readonly visibleItems = computed<Item[]>(() => {
+    const q = this.nameFilter().trim().toLocaleLowerCase();
     const list = this.items();
+    return q ? list.filter((i) => i.ok && i.name.toLocaleLowerCase().includes(q)) : list;
+  });
+  readonly allChecked = computed(() => {
+    const list = this.visibleItems();
     return list.length > 0 && list.every((i) => this.checked().has(keyOf(i)));
   });
   readonly someChecked = computed(() => this.checked().size > 0 && !this.allChecked());
-  readonly modalOpen = computed(() => this.moving() !== null || this.bulkDelete() !== null || this.otpForm() !== null || this.otpSetup() !== null || this.otpExport() !== null || this.otpRename() !== null);
+  readonly modalOpen = computed(() => this.moving() !== null || this.bulkDelete() !== null || this.otpForm() !== null || this.otpSetup() !== null || this.otpExport() !== null || this.otpRename() !== null || this.folderForm() !== null);
   readonly otpGrouped = computed(() => (this.otpCode() ? groupDigits(this.otpCode()) : ''));
   readonly otpCountText = computed(() => {
     const left = this.otpSeconds();
@@ -792,7 +868,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     const out: Item[] = [];
     for (const e of this.entries()) {
       out.push({
-        kind: e.kind, id: e.id, name: e.name, note: e.note, size: e.size, updatedAt: e.updatedAt, ok: e.ok,
+        kind: e.kind, id: e.id, name: e.name, note: e.note, size: e.size, updatedAt: e.updatedAt, ok: e.ok, contains: e.contains,
         badge: e.kind === 'folder' ? 'DIR' : !e.ok ? '?' : e.type === 'txt' ? 'TXT' : e.type === 'md' ? 'MD' : 'FILE',
       });
     }
@@ -899,8 +975,29 @@ export class MyDataPage implements OnInit, OnDestroy {
     }
     this.key.set(key);
     this.folder.set([]);
+    try {
+      await this.applyDefaultFolders(key);
+    } catch (error) {
+      this.message.set(messageFor(error));
+    }
     await this.load();
     this.arm(IDLE_MS);
+  }
+
+  /**
+   * Creates the folders the hub offered this account when it was invited, at the top level of its vault, then tells
+   * the hub they are done. Each folder is encrypted here with the account's own key, so the hub never sees it.
+   */
+  private async applyDefaultFolders(key: CryptoKey): Promise<void> {
+    const data = await this.api.request<{ pendingDefaultFolders: { name: string; contains: string }[] }>(PENDING_DEFAULT_FOLDERS);
+    const pending = data.pendingDefaultFolders ?? [];
+    if (pending.length === 0) return;
+    for (const f of pending) {
+      const contains = parseContains(f.contains);
+      const meta = await encryptText(key, JSON.stringify({ name: f.name.slice(0, 200), note: '', size: 0, type: 'other', contains } satisfies FileSealed));
+      await this.api.request(SAVE_MY_DATA_ITEM, { parentId: null, kind: 'folder', metaIv: meta.iv, metaCt: meta.ct });
+    }
+    await this.api.request(MARK_DEFAULT_FOLDERS_APPLIED);
   }
 
   anyDirty(): boolean {
@@ -1006,15 +1103,16 @@ export class MyDataPage implements OnInit, OnDestroy {
   private async decodeEntry(key: CryptoKey, r: Row): Promise<Entry> {
     try {
       const s = JSON.parse(await decryptText(key, r.metaIv, r.metaCt)) as FileSealed;
-      return { ...r, name: s.name, note: s.note, size: s.size, type: r.kind === 'folder' ? 'folder' : s.type, ok: true };
+      return { ...r, name: s.name, note: s.note, size: s.size, type: r.kind === 'folder' ? 'folder' : s.type, ok: true, contains: r.kind === 'folder' ? parseContains(s.contains) : 'any' };
     } catch {
-      return { ...r, name: '', note: '', size: 0, type: 'other', ok: false };
+      return { ...r, name: '', note: '', size: 0, type: 'other', ok: false, contains: 'any' };
     }
   }
 
   goTo(index: number): void {
     this.folder.update((f) => f.slice(0, index + 1));
     this.clearChecks();
+    this.nameFilter.set('');
     void this.load();
   }
 
@@ -1047,7 +1145,68 @@ export class MyDataPage implements OnInit, OnDestroy {
 
   toggleAll(): void {
     if (this.allChecked()) this.clearChecks();
-    else this.checked.set(new Set(this.items().map(keyOf)));
+    else this.checked.set(new Set([...this.checked(), ...this.visibleItems().map(keyOf)]));
+  }
+
+  /** What a folder holds, by its id (null = Home, which holds anything). */
+  private containsOf(parentId: string | null): Contains {
+    if (parentId === null) return 'any';
+    return this.tree().find((n) => n.id === parentId)?.contains ?? 'any';
+  }
+
+  /** Sets a message and returns true when the item may not go in that folder. */
+  private refuseIn(parentId: string | null, what: Placed): boolean {
+    const contains = this.containsOf(parentId);
+    if (placedFits(contains, what)) return false;
+    this.message.set(what.kind === 'folder' ? t('mydata.noFoldersHere') : t('mydata.wrongFolder', { kind: t('mydata.takes.' + contains) }));
+    return true;
+  }
+
+  /** Whether the current folder may take this kind of item. Used to hide menu entries it would refuse. */
+  fitsHere(what: Placed): boolean {
+    return placedFits(this.containsOf(this.currentParent()), what);
+  }
+
+  private placedOf(item: Item): Placed {
+    if (item.kind === 'folder') return { kind: 'folder' };
+    if (item.kind === 'password') return { kind: 'password' };
+    if (item.kind === 'otp') return { kind: 'otp' };
+    if (item.kind === 'ssh') return { kind: 'ssh' };
+    return { kind: 'file', type: item.badge === 'MD' ? 'md' : item.badge === 'TXT' ? 'txt' : 'other' };
+  }
+
+  readonly containsOptions = CONTAINS;
+  containsLabel(c: Contains): string {
+    return t('mydata.contains.' + c);
+  }
+  contentsValue(event: Event): Contains {
+    return parseContains(this.val(event));
+  }
+
+  setView(v: 'list' | 'tiles'): void {
+    this.view.set(v);
+    try { localStorage.setItem('phpter.mydata.view', v); } catch { /* private mode: the choice lasts this visit only */ }
+  }
+
+  /** The sprite symbol for an item: folders, passwords, codes, SSH keys, and text, Markdown or other files. */
+  iconId(it: Item): string {
+    if (it.kind === 'folder') return 'i-folder';
+    if (it.kind === 'password') return 'i-key';
+    if (it.kind === 'otp') return 'i-otp';
+    if (it.kind === 'ssh') return 'i-term';
+    if (!it.ok) return 'i-file';
+    return it.badge === 'MD' ? 'i-md' : it.badge === 'TXT' ? 'i-txt' : 'i-file';
+  }
+
+  /** 0 for an empty password, else 1 (weak) to 4 (strong). Drives the meter's width. */
+  strengthLevel(password: string): number {
+    return passwordStrength(password);
+  }
+
+  strengthLabel(password: string): string {
+    const level = passwordStrength(password);
+    if (level === 0) return '';
+    return t(['', 'vault.strengthWeak', 'vault.strengthFair', 'vault.strengthGood', 'vault.strengthStrong'][level]);
   }
 
   isChecked(item: Item): boolean {
@@ -1184,6 +1343,7 @@ export class MyDataPage implements OnInit, OnDestroy {
   /** Opens a folder from the tree: its breadcrumb is every folder from the top down to it. */
   openFolderNode(id: string): void {
     this.clearChecks();
+    this.nameFilter.set('');
     const byId = new Map(this.tree().map((n) => [n.id, n]));
     const trail: { id: string; name: string }[] = [];
     let cursor: string | null = id;
@@ -1213,7 +1373,7 @@ export class MyDataPage implements OnInit, OnDestroy {
       folders.sort((a, b) => a.name.localeCompare(b.name));
       for (const f of folders) {
         if (out.length >= 500) return;
-        out.push({ id: f.id, parentId: f.parentId, name: f.name, depth });
+        out.push({ id: f.id, parentId: f.parentId, name: f.name, depth, contains: f.contains });
         await walk(f.id, depth + 1);
       }
     };
@@ -1257,12 +1417,24 @@ export class MyDataPage implements OnInit, OnDestroy {
   // ---- Folders and files -------------------------------------------------
 
   newFolder(): void {
-    const name = prompt(t('mydata.folderPrompt'));
-    if (name === null) return;
-    void this.saveNewFolder(name);
+    this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    this.folderForm.set({ name: '', contains: 'any' });
   }
 
-  private async saveNewFolder(name: string): Promise<void> {
+  closeFolderForm(): void {
+    this.folderForm.set(null);
+    this.restoreFocus();
+  }
+
+  submitFolderForm(event: Event): void {
+    event.preventDefault();
+    const f = this.folderForm();
+    if (!f) return;
+    this.folderForm.set(null);
+    void this.saveNewFolder(f.name, f.contains);
+  }
+
+  private async saveNewFolder(name: string, contains: Contains): Promise<void> {
     const key = this.key();
     const trimmed = name.trim();
     if (!key) return;
@@ -1270,8 +1442,9 @@ export class MyDataPage implements OnInit, OnDestroy {
       this.message.set(t('mydata.nameRules'));
       return;
     }
+    if (this.refuseIn(this.currentParent(), { kind: 'folder' })) return;
     try {
-      const meta = await encryptText(key, JSON.stringify({ name: trimmed, note: '', size: 0, type: 'other' } satisfies FileSealed));
+      const meta = await encryptText(key, JSON.stringify({ name: trimmed, note: '', size: 0, type: 'other', contains } satisfies FileSealed));
       await this.api.request(SAVE_MY_DATA_ITEM, { parentId: this.currentParent(), kind: 'folder', metaIv: meta.iv, metaCt: meta.ct });
       await this.load();
     } catch (error) {
@@ -1336,6 +1509,7 @@ export class MyDataPage implements OnInit, OnDestroy {
   private async writeFile(id: string | null, parentId: string | null, name: string, note: string, type: FileSealed['type'], bytes: Uint8Array, done: () => void): Promise<void> {
     const key = this.key();
     if (!key) return;
+    if (id === null && this.refuseIn(parentId, { kind: 'file', type: type === 'md' ? 'md' : type === 'txt' ? 'txt' : 'other' })) return;
     this.busy.set(true);
     try {
       const meta = await encryptText(key, JSON.stringify({ name, note, size: bytes.byteLength, type } satisfies FileSealed));
@@ -1445,7 +1619,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     }
     try {
       // No body is sent, so the server keeps the file's contents as they are.
-      const meta = await encryptText(key, JSON.stringify({ name, note: rn.note, size: rn.size, type: rn.type === 'folder' ? 'other' : rn.type } satisfies FileSealed));
+      const meta = await encryptText(key, JSON.stringify({ name, note: rn.note, size: rn.size, type: rn.type === 'folder' ? 'other' : rn.type, ...(rn.kind === 'folder' ? { contains: rn.contains } : {}) } satisfies FileSealed));
       await this.api.request(SAVE_MY_DATA_ITEM, { id: rn.id, parentId: rn.parentId, kind: rn.kind, metaIv: meta.iv, metaCt: meta.ct });
       this.renaming.set(null);
       await this.load();
@@ -1483,6 +1657,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     const list = this.moving();
     const dest = this.chosen();
     if (!list || dest === undefined) return;
+    if (list.some((i) => this.refuseIn(dest.id, this.placedOf(i)))) return;
     this.busy.set(true);
     try {
       for (const item of list) {
@@ -1529,7 +1704,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     };
     const out: Destination[] = [{ id: null, label: t('mydata.home'), depth: 0 }];
     for (const node of this.tree()) {
-      if (!under(node.id)) out.push({ id: node.id, label: path(node.id), depth: node.depth });
+      if (!under(node.id) && list.every((i) => placedFits(node.contains, this.placedOf(i)))) out.push({ id: node.id, label: path(node.id), depth: node.depth });
     }
     return out;
   }
@@ -1664,7 +1839,7 @@ export class MyDataPage implements OnInit, OnDestroy {
   /** Makes the new folder first, then fills it. Items that cannot be read are skipped, not copied as junk. */
   private async copyFolder(key: CryptoKey, source: Entry, parent: string | null, name: string, budget: { left: number }): Promise<void> {
     if (--budget.left < 0) throw new Error(t('mydata.copyTooMany'));
-    const meta = await encryptText(key, JSON.stringify({ name, note: source.note, size: 0, type: 'other' } satisfies FileSealed));
+    const meta = await encryptText(key, JSON.stringify({ name, note: source.note, size: 0, type: 'other', contains: source.contains } satisfies FileSealed));
     const made = await this.api.request<{ saveMyDataItem: { id: string } }>(SAVE_MY_DATA_ITEM, { parentId: parent, kind: 'folder', metaIv: meta.iv, metaCt: meta.ct });
     const newId = made.saveMyDataItem.id;
 
@@ -1842,6 +2017,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     const f = this.otpForm();
     const key = this.key();
     if (!f || !key) return;
+    if (this.refuseIn(this.currentParent(), { kind: 'otp' })) return;
     const reads = readSetups(f.paste);
     const bad = reads.find((r) => !r.ok);
     if (bad && !bad.ok) {
@@ -1951,6 +2127,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     const key = this.key();
     const pw = this.pwEdit();
     if (!key || !pw) return;
+    if (!pw.id && this.refuseIn(this.currentParent(), { kind: 'password' })) return;
     this.busy.set(true);
     try {
       const sealed = await encryptText(key, JSON.stringify(pw.secret));
@@ -2002,6 +2179,7 @@ export class MyDataPage implements OnInit, OnDestroy {
   private async storeKey(name: string, make: () => Promise<{ publicKey: string; privateKey: string }>, notes: string, done: () => void): Promise<void> {
     const key = this.key();
     if (!key) return;
+    if (this.refuseIn(this.currentParent(), { kind: 'ssh' })) return;
     this.busy.set(true);
     try {
       const made = await make();

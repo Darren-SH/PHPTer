@@ -2,7 +2,8 @@ import { Component, OnInit, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { messageFor } from './errors';
 import { HubApi } from './hub-api';
-import { CREATE_HUB_INVITE, CURRENT_TAG_KEY, PRELOADED_KEYS, REVOKE_PRELOADED_KEY, RESERVE_PRELOADED_KEY } from './queries';
+import { ADMIN_DEFAULT_FOLDERS, CREATE_HUB_INVITE, CURRENT_TAG_KEY, PRELOADED_KEYS, REVOKE_PRELOADED_KEY, RESERVE_PRELOADED_KEY } from './queries';
+import { Contains, parseContains } from './folder-types';
 import { NfcCancelled, NfcOccupied, nfcSupported, readTagUrl, writeTagUrl } from './nfc';
 import { randomSecret } from './register.page';
 import { ViewerService } from './viewer';
@@ -27,6 +28,17 @@ class ReadBackError extends Error {}
           <label>{{ 'invite.usernameLabel' | t }}
             <input name="username" required maxlength="64" [value]="username()" (input)="username.set(val($event))">
           </label>
+          <fieldset class="defaults">
+            <legend>{{ 'invite.defaultFoldersLegend' | t }}</legend>
+            @if (defaults().length === 0) {
+              <p class="hint">{{ 'invite.noDefaultFolders' | t }} <a routerLink="/admin/defaults">{{ 'admin.tabDefaults' | t }}</a></p>
+            } @else {
+              <p class="hint">{{ 'invite.defaultFoldersHint' | t }}</p>
+              @for (d of defaults(); track d.name) {
+                <label class="inline"><input type="checkbox" [checked]="isChosen(d.name)" (change)="setChosen(d.name, $any($event.target).checked)"> {{ d.name }} <span class="hint">({{ containsLabel(d.contains) }})</span></label>
+              }
+            }
+          </fieldset>
           <button type="submit" [disabled]="busy() || !username().trim()">{{ 'admin.createInvite' | t }}</button>
         </form>
 
@@ -86,6 +98,10 @@ class ReadBackError extends Error {}
     th, td { text-align: left; padding: 0.3rem; border-bottom: 1px solid var(--line); }
     .secondary { background: transparent; color: var(--link); border: 1px solid var(--link); }
     .hint { color: var(--mute); font-size: 0.9rem; }
+    .defaults { display: grid; gap: 0.4rem; border: 1px solid var(--line); border-radius: 8px; padding: 0.6rem 0.8rem; margin: 0; }
+    .defaults legend { padding: 0 0.3rem; }
+    .inline { display: flex; align-items: center; gap: 0.4rem; }
+    .defaults input[type=checkbox] { width: auto; margin: 0; padding: 0; }
   `],
 })
 export class AdminInvitePage implements OnInit {
@@ -96,6 +112,9 @@ export class AdminInvitePage implements OnInit {
   readonly message = signal('');
   readonly link = signal<{ username: string; url: string; expiresAt: string } | null>(null);
   readonly keys = signal<{ id: string; status: string; createdAt: string; username: string | null }[]>([]);
+  /** The default folders the hub is set to offer, and the ones this invite will carry (all, to begin with). */
+  readonly defaults = signal<{ name: string; contains: Contains }[]>([]);
+  readonly chosen = signal<Set<string>>(new Set());
   /** Feature check for Web NFC (Android Chrome). Not a device check. */
   readonly nfcOk = nfcSupported();
 
@@ -103,7 +122,34 @@ export class AdminInvitePage implements OnInit {
     await this.viewer.load();
     if (this.viewer.viewer()?.isAdmin) {
       await this.loadKeys();
+      await this.loadDefaults();
     }
+  }
+
+  private async loadDefaults(): Promise<void> {
+    try {
+      const data = await this.api.request<{ adminDefaultFolders: { name: string; contains: string }[] }>(ADMIN_DEFAULT_FOLDERS);
+      const rows = data.adminDefaultFolders.map((r) => ({ name: r.name, contains: parseContains(r.contains) }));
+      this.defaults.set(rows);
+      this.chosen.set(new Set(rows.map((r) => r.name)));
+    } catch (error) {
+      this.message.set(messageFor(error));
+    }
+  }
+
+  isChosen(name: string): boolean {
+    return this.chosen().has(name);
+  }
+
+  setChosen(name: string, on: boolean): void {
+    const next = new Set(this.chosen());
+    if (on) next.add(name);
+    else next.delete(name);
+    this.chosen.set(next);
+  }
+
+  containsLabel(c: Contains): string {
+    return t('mydata.contains.' + c);
   }
 
   private async loadKeys(): Promise<void> {
@@ -178,9 +224,11 @@ export class AdminInvitePage implements OnInit {
     this.busy.set(true);
     this.message.set('');
     try {
+      // Send the folders in the order the list shows them. Unticked ones are left out.
+      const folders = this.defaults().map((d) => d.name).filter((n) => this.chosen().has(n));
       const data = await this.api.request<{ createHubInvite: { registrationUrl: string; expiresAt: string } }>(
         CREATE_HUB_INVITE,
-        { username: name },
+        { username: name, defaultFolders: folders },
       );
       this.link.set({ username: name, url: data.createHubInvite.registrationUrl, expiresAt: data.createHubInvite.expiresAt });
       this.username.set('');

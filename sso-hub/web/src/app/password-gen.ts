@@ -37,3 +37,13 @@ export function generatePassword(length: number = 20): string {
   }
   return chars.join('');
 }
+
+/** 0 for an empty password, else 1 (weak) to 4 (strong). A rough guide from length and character classes; it does not check for words or known passwords. */
+export function passwordStrength(password: string): 0 | 1 | 2 | 3 | 4 {
+  if (password.length === 0) return 0;
+  const classes = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^a-zA-Z0-9]/].filter((re) => re.test(password)).length;
+  const length = [...password].length;
+  if (length < 8) return 1;
+  const score = (length >= 12 ? 1 : 0) + (length >= 16 ? 1 : 0) + (classes >= 3 ? 1 : 0) + (classes === 4 ? 1 : 0);
+  return Math.max(1, Math.min(4, score)) as 1 | 2 | 3 | 4;
+}

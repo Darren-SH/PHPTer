@@ -10,6 +10,7 @@ use GraphQL\Type\Definition\ObjectType;
 use GraphQL\Type\Definition\Type;
 use GraphQL\Type\Schema as GraphQLSchema;
 use InvalidArgumentException;
+use PHPTer\SsoHub\Admin\DefaultFolders;
 use PHPTer\SsoHub\Admin\WebsiteAdmin;
 use PHPTer\SsoHub\Flow\PreloadFlow;
 use PHPTer\SsoHub\Flow\ProxyTapFlow;
@@ -36,6 +37,8 @@ use PDO;
  */
 final class Schema
 {
+    private readonly DefaultFolders $defaultFolders;
+
     public function __construct(
         private readonly PDO $pdo,
         private readonly SessionService $sessions,
@@ -48,7 +51,9 @@ final class Schema
         private readonly RegistrationFlow $registration,
         private readonly ProxyTapFlow $proxy,
         private readonly PreloadFlow $preload,
+        ?DefaultFolders $defaultFolders = null,
     ) {
+        $this->defaultFolders = $defaultFolders ?? new DefaultFolders(dirname(__DIR__, 2) . '/var/default-folders.json');
     }
 
     public function build(): GraphQLSchema
@@ -337,6 +342,20 @@ final class Schema
             ],
         ]);
 
+        $defaultFolder = new ObjectType([
+            'name' => 'DefaultFolder',
+            'fields' => [
+                'name' => Type::nonNull(Type::string()),
+                'contains' => Type::nonNull(Type::string()),
+            ],
+        ]);
+        $defaultFolderInput = new InputObjectType([
+            'name' => 'DefaultFolderInput',
+            'fields' => [
+                'name' => Type::nonNull(Type::string()),
+                'contains' => Type::nonNull(Type::string()),
+            ],
+        ]);
         $tagRegistration = new InputObjectType([
             'name' => 'TagRegistrationInput',
             'fields' => [
@@ -412,6 +431,22 @@ final class Schema
                         $this->requireAdmin($ctx);
 
                         return $this->preload->list($this->hubSiteId());
+                    },
+                ],
+                'adminDefaultFolders' => [
+                    'type' => Type::nonNull(Type::listOf(Type::nonNull($defaultFolder))),
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $this->requireAdmin($ctx);
+
+                        return $this->defaultFolders->load();
+                    },
+                ],
+                'pendingDefaultFolders' => [
+                    'type' => Type::nonNull(Type::listOf(Type::nonNull($defaultFolder))),
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $userId = $this->requireSession($ctx);
+
+                        return $this->registration->pendingDefaults($userId);
                     },
                 ],
                 'registrationInvite' => [
@@ -740,6 +775,32 @@ final class Schema
                         return true;
                     },
                 ],
+                'saveDefaultFolders' => [
+                    'type' => Type::nonNull(Type::listOf(Type::nonNull($defaultFolder))),
+                    'args' => ['folders' => Type::nonNull(Type::listOf(Type::nonNull($defaultFolderInput)))],
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
+                        $this->requireAdmin($ctx);
+                        try {
+                            return $this->defaultFolders->save(array_map(
+                                fn (array $f): array => ['name' => (string) $f['name'], 'contains' => (string) $f['contains']],
+                                array_values((array) $args['folders']),
+                            ));
+                        } catch (InvalidArgumentException $e) {
+                            throw new AppError('BAD_USER_INPUT', $e->getMessage());
+                        } catch (\RuntimeException) {
+                            throw new AppError('SERVER_ERROR', 'The default folders could not be saved. See the server log.');
+                        }
+                    },
+                ],
+                'markDefaultFoldersApplied' => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'resolve' => function (mixed $root, array $args, RequestContext $ctx): bool {
+                        $userId = $this->requireSession($ctx);
+                        $this->registration->markDefaultsApplied($userId);
+
+                        return true;
+                    },
+                ],
                 'setVaultCheck' => [
                     'type' => Type::nonNull(Type::boolean()),
                     'args' => ['iv' => Type::nonNull(Type::string()), 'ct' => Type::nonNull(Type::string())],
@@ -905,12 +966,21 @@ final class Schema
                 ],
                 'createHubInvite' => [
                     'type' => Type::nonNull($registrationLink),
-                    'args' => ['username' => Type::nonNull(Type::string())],
+                    'args' => [
+                        'username' => Type::nonNull(Type::string()),
+                        'defaultFolders' => Type::listOf(Type::nonNull(Type::string())),
+                    ],
                     'resolve' => function (mixed $root, array $args, RequestContext $ctx): array {
                         $this->requireAdmin($ctx);
                         $siteId = (new WebsiteAdmin($this->pdo, $this->clock))->hubSiteId();
+                        $names = array_values((array) ($args['defaultFolders'] ?? []));
+                        try {
+                            $folders = $names === [] ? [] : $this->defaultFolders->pick(array_map('strval', $names));
+                        } catch (InvalidArgumentException $e) {
+                            throw new AppError('BAD_USER_INPUT', $e->getMessage());
+                        }
 
-                        return $this->registration->createInvite($siteId, (string) $args['username']);
+                        return $this->registration->createInvite($siteId, (string) $args['username'], $folders);
                     },
                 ],
                 'reservePreloadedKey' => [

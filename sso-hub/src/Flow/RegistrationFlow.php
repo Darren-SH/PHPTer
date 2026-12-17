@@ -46,7 +46,7 @@ final class RegistrationFlow
     }
 
     /** @return array{registrationUrl: string, expiresAt: string} */
-    public function createInvite(string $websiteId, string $username): array
+    public function createInvite(string $websiteId, string $username, array $defaults = []): array
     {
         $this->assertCanCreateUsers($websiteId);
 
@@ -72,15 +72,46 @@ final class RegistrationFlow
             'UPDATE registration_invites SET expires_at = ? WHERE username_norm = ? AND used_at IS NULL AND expires_at > ?'
         )->execute([$now, $norm, $now]);
 
+        // Only hub admins pass default folders (see Schema). A website's own invites get none.
+        $defaultsJson = $defaults === [] ? null : json_encode(array_values($defaults), JSON_UNESCAPED_UNICODE);
         $this->pdo->prepare(
-            'INSERT INTO registration_invites (token_hash, website_id, username, username_norm, created_at, expires_at)
-             VALUES (?, ?, ?, ?, ?, ?)'
-        )->execute([Tokens::hash($token), $websiteId, $display, $norm, $now, $expiresAt]);
+            'INSERT INTO registration_invites (token_hash, website_id, username, username_norm, created_at, expires_at, default_folders)
+             VALUES (?, ?, ?, ?, ?, ?, ?)'
+        )->execute([Tokens::hash($token), $websiteId, $display, $norm, $now, $expiresAt, $defaultsJson]);
 
         return [
             'registrationUrl' => rtrim($this->hubOrigin, '/') . '/register/' . $token,
             'expiresAt' => $this->isoTime($expiresAt),
         ];
+    }
+
+    /**
+     * The default folders this account still has to be given: the newest invite for it that carries a list and has
+     * not been applied yet. The browser creates them the next time the vault is unlocked.
+     *
+     * @return list<array{name: string, contains: string}>
+     */
+    public function pendingDefaults(string $userId): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT default_folders FROM registration_invites
+             WHERE user_id = ? AND defaults_applied = 0 AND default_folders IS NOT NULL
+             ORDER BY created_at DESC LIMIT 1'
+        );
+        $stmt->execute([$userId]);
+        $json = $stmt->fetchColumn();
+        $rows = is_string($json) ? json_decode($json, true) : null;
+
+        return is_array($rows) ? array_values($rows) : [];
+    }
+
+    /** Called once the browser has created the pending folders. */
+    public function markDefaultsApplied(string $userId): void
+    {
+        $this->pdo->prepare(
+            'UPDATE registration_invites SET defaults_applied = 1
+             WHERE user_id = ? AND defaults_applied = 0 AND default_folders IS NOT NULL'
+        )->execute([$userId]);
     }
 
     /**
