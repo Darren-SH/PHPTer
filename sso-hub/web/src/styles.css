@@ -75,3 +75,9 @@ tr.item-row.expired td:nth-child(2) { box-shadow: inset 4px 0 0 #b3261e; }
 @media (prefers-color-scheme: dark) {
   tr.item-row.expired td:nth-child(2), .tile.expired { box-shadow: inset 4px 0 0 #ff8a80; }
 }
+
+/* My Data: the New action for a folder locked to one type, and the Upload button beside it. */
+.locked-bar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.split { display: inline-flex; }
+.split button:first-child { border-radius: 6px 0 0 6px; }
+.split button:last-child { border-radius: 0 6px 6px 0; border-left: 1px solid rgba(255,255,255,0.4); }
