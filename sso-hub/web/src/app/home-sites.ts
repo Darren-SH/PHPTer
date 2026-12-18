@@ -9,11 +9,12 @@ export function withMyData(sites: HomeSite[], label: string): HomeSite[] {
 }
 
 /**
- * The website to open straight away after sign-in, or null to show the list. Only a non-admin with exactly one entry
- * is taken there. With My Data counted, a non-admin with only SSO goes to My Data; one with My Data and a website sees
- * the list.
+ * Where the hub's home link goes for a signed-in person, or null for the list of sites. A normal user with at most one
+ * website goes to My Data (the vault). A normal user with two or more websites, and every admin, sees the list.
  */
 export function autoOpenSite(isAdmin: boolean, sites: HomeSite[]): HomeSite | null {
-  if (isAdmin || sites.length !== 1) return null;
-  return sites[0];
+  if (isAdmin) return null;
+  const websites = sites.filter((s) => s.id !== MY_DATA_SITE_ID).length;
+  if (websites > 1) return null;
+  return sites.find((s) => s.id === MY_DATA_SITE_ID) ?? null;
 }
