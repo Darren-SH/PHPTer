@@ -30,6 +30,9 @@ import { codeAt, encodeMigration, groupDigits, readSetup, readSetups, secondsLef
 type Cipher = { iv: string; ct: string };
 /** A file's name, note, size and type are sealed together. */
 interface FileSealed { name: string; note: string; size: number; type: 'txt' | 'md' | 'other'; contains?: Contains }
+/** The default New action for a folder locked to one type. Any-folders are not listed (they keep the menu). SSH folders also offer Import in a split button. */
+const LOCKED_ACTIONS: Partial<Record<Contains, string>> = { password: 'newPassword', apikey: 'newApiKey', otp: 'newOtp', txt: 'newTxt', md: 'newMd', ssh: 'generateKey' };
+
 interface Row { id: string; parentId: string | null; kind: 'folder' | 'file'; metaIv: string; metaCt: string; createdAt: number; updatedAt: number; contains?: string | null; fileType?: string | null }
 interface Entry extends Row { name: string; note: string; size: number; type: FileSealed['type'] | 'folder'; ok: boolean; contains: Contains }
 interface Secret { title: string; username: string; password: string; notes: string }
@@ -131,6 +134,27 @@ async function decodeLocally(file: File): Promise<{ text: string | null; error: 
           </svg>
           <div class="titlebar"><span class="title">{{ 'mydata.title' | t }}</span></div>
           <div class="toolbar" role="toolbar" [attr.aria-label]="'mydata.title' | t">
+            @if (lockedThing(); as lt) {
+              <div class="locked-bar">
+                @if (canSplit(lt.contains)) {
+                  <div class="menu-wrap">
+                    <div class="split">
+                      <button type="button" class="primary" (click)="menuAction(lt.action)">{{ 'mydata.newThing' | t: { thing: thingName(lt.contains) } }}</button>
+                      <button type="button" class="primary" [attr.aria-expanded]="splitMenu()" [attr.aria-label]="'mydata.moreNewOptions' | t" (click)="splitMenu.set(!splitMenu())">&#9662;</button>
+                    </div>
+                    @if (splitMenu()) {
+                      <div class="menu" role="menu">
+                        @if (lt.contains === 'ssh') { <button type="button" role="menuitem" (click)="menuAction('importKey')">{{ 'mydata.importKey' | t }}</button> }
+                        @if (canUpload()) { <label class="menu-item">{{ 'mydata.upload' | t }}<input type="file" hidden (change)="upload($event); splitMenu.set(false)"></label> }
+                      </div>
+                    }
+                  </div>
+                } @else {
+                  <button type="button" class="primary" (click)="menuAction(lt.action)">{{ 'mydata.newThing' | t: { thing: thingName(lt.contains) } }}</button>
+                }
+                @if (fitsHere({ kind: 'folder' })) { <button type="button" class="secondary" (click)="menuAction('newFolder')">{{ 'mydata.newFolder' | t }}</button> }
+              </div>
+            } @else {
             <div class="menu-wrap">
               <button type="button" class="primary" [attr.aria-expanded]="newMenu()" (click)="toggleMenu('new')">{{ 'mydata.new' | t }}</button>
               @if (newMenu()) {
@@ -147,6 +171,7 @@ async function decodeLocally(file: File): Promise<{ text: string | null; error: 
                 </div>
               }
             </div>
+            }
             <button type="button" class="phone-only" [attr.aria-expanded]="moreMenu()" (click)="toggleMenu('more')">{{ 'mydata.more' | t }}</button>
             @if (moreMenu()) {
               <div class="menu more" role="menu">
@@ -871,6 +896,8 @@ export class MyDataPage implements OnInit, OnDestroy {
   readonly otpAnnounce = signal('');
   readonly renaming = signal<Entry | null>(null);
   readonly newMenu = signal(false);
+  /** The arrow part of the SSH folder's split New button. */
+  readonly splitMenu = signal(false);
   readonly moreMenu = signal(false);
   /** On a phone the details panel opens full screen from More, so the note can still be read. */
   readonly detailsSheet = signal(false);
@@ -1291,6 +1318,28 @@ export class MyDataPage implements OnInit, OnDestroy {
   }
 
   /** Whether the current folder may take this kind of item. Used to hide menu entries it would refuse. */
+  /** In a folder locked to one type, the New action for that type. Null for an any-folder (it keeps the menu). */
+  lockedThing(): { contains: Contains; action: string } | null {
+    const contains = this.containsOf(this.currentParent());
+    const action = LOCKED_ACTIONS[contains];
+    return action ? { contains, action } : null;
+  }
+
+  thingName(contains: Contains): string {
+    return t('mydata.thing.' + contains);
+  }
+
+  /** Folders with more than one New action (SSH keys, and files that can be uploaded) get a split button. */
+  canSplit(contains: Contains): boolean {
+    return contains === 'ssh' || contains === 'txt' || contains === 'md';
+  }
+
+  /** Files can be uploaded into text and Markdown folders only. */
+  canUpload(): boolean {
+    const contains = this.containsOf(this.currentParent());
+    return contains === 'txt' || contains === 'md';
+  }
+
   fitsHere(what: Placed): boolean {
     return placedFits(this.containsOf(this.currentParent()), what);
   }

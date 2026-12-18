@@ -655,5 +655,13 @@
   "vault.unlockTitle": "Unlock your passwords",
   "vault.usePhone": "Use my phone instead",
   "vault.waitingForTag": "Waiting for tag…",
-  "vault.wrongKey": "That tag or those words do not open this vault."
+  "vault.wrongKey": "That tag or those words do not open this vault.",
+  "mydata.newThing": "New {thing}",
+  "mydata.thing.password": "password",
+  "mydata.thing.apikey": "API key",
+  "mydata.thing.otp": "authenticator code",
+  "mydata.thing.txt": "text file",
+  "mydata.thing.md": "Markdown file",
+  "mydata.thing.ssh": "SSH key",
+  "mydata.moreNewOptions": "More ways to add"
 }
