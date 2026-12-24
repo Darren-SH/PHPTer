@@ -193,6 +193,23 @@ final class ItemTypesTest extends DbTestCase
         ItemTypes::declare($this->pdo, 'u1', 'vault', $id, 'banana');
     }
 
+    public function testSoftwareIsInTheAllowedLists(): void
+    {
+        self::assertContains('software', ItemTypes::CONTAINS);
+        self::assertContains('software', ItemTypes::VAULT_TYPES);
+        self::assertNotContains('software', ItemTypes::FILE_TYPES);
+    }
+
+    public function testADeclaredSoftwareKeyIsStoredAsSoftwareWithoutTheApiKeyFlag(): void
+    {
+        $id = $this->vault->save('u1', null, self::IV, self::CT)['id'];
+        ItemTypes::declare($this->pdo, 'u1', 'vault', $id, 'software');
+
+        $item = $this->vault->page('u1', 0, 10)['items'][0];
+        self::assertSame('software', $item['itemType']);
+        self::assertFalse($item['apiKey']);
+    }
+
     public function testAFolderCannotBeDeclaredWithAFileType(): void
     {
         $folder = $this->folder('any');

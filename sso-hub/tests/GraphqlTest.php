@@ -669,4 +669,36 @@ final class GraphqlTest extends DbTestCase
         $inside = $this->execute('query($parentId: ID) { myDataList(parentId: $parentId) { id } }', ['parentId' => $folderId], $alice);
         self::assertArrayNotHasKey('errors', $inside, 'a folder can be opened after it is created');
     }
+
+    /** Software keys use the existing fields: saveVaultEntry(itemType: "software") and saveMyDataItem(contains: "software"). */
+    public function testSoftwareKeysRoundTripThroughTheExistingVaultAndFolderFields(): void
+    {
+        $this->addWebsite('siteA', 'Site A');
+        $this->insertUser('alice', 'alice');
+        $alice = new RequestContext('203.0.113.5', $this->sessions->create('alice'));
+        $iv = 'AAAAAAAAAAAAAAAA';
+        $this->execute('mutation($iv: String!, $ct: String!) { setVaultCheck(iv: $iv, ct: $ct) }', ['iv' => $iv, 'ct' => 'Y2hlY2tjaXBoZXJ0ZXh0'], $alice);
+
+        $folder = $this->execute(
+            'mutation($metaIv: String!, $metaCt: String!) { saveMyDataItem(kind: "folder", metaIv: $metaIv, metaCt: $metaCt, contains: "software") { id contains } }',
+            ['metaIv' => $iv, 'metaCt' => 'c2VjcmV0Y2lwaGVydGV4dA'],
+            $alice,
+        );
+        self::assertArrayNotHasKey('errors', $folder);
+        self::assertSame('software', $folder['data']['saveMyDataItem']['contains']);
+
+        $entry = $this->execute(
+            'mutation($iv: String!, $ct: String!, $parentId: ID) { saveVaultEntry(iv: $iv, ct: $ct, parentId: $parentId, apiKey: false, itemType: "software") { id parentId itemType apiKey expiresOn } }',
+            ['iv' => $iv, 'ct' => 'c2VjcmV0Y2lwaGVydGV4dA', 'parentId' => $folder['data']['saveMyDataItem']['id']],
+            $alice,
+        );
+        self::assertArrayNotHasKey('errors', $entry);
+        self::assertSame('software', $entry['data']['saveVaultEntry']['itemType']);
+        self::assertFalse($entry['data']['saveVaultEntry']['apiKey']);
+        self::assertNull($entry['data']['saveVaultEntry']['expiresOn']);
+
+        $listed = $this->execute('{ vaultEntries { total items { id itemType apiKey } } }', [], $alice);
+        self::assertArrayNotHasKey('errors', $listed);
+        self::assertSame('software', $listed['data']['vaultEntries']['items'][0]['itemType']);
+    }
 }

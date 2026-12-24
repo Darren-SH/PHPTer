@@ -70,6 +70,20 @@ final class DefaultFoldersTest extends TestCase
         $this->store()->save([['name' => 'Work', 'contains' => 'folders']]);
     }
 
+    public function testASoftwareKeysContentsChoiceIsAccepted(): void
+    {
+        $saved = $this->store()->save([['name' => 'Licences', 'contains' => 'software']]);
+
+        self::assertSame([['name' => 'Licences', 'contains' => 'software']], $saved);
+    }
+
+    public function testAnUnknownSoftwareLikeContentsChoiceIsRefused(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Unknown contents choice.');
+        $this->store()->save([['name' => 'Licences', 'contains' => 'software2']]);
+    }
+
     public function testAnEmptyOrTooLongNameIsRefused(): void
     {
         $store = $this->store();

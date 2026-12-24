@@ -30,16 +30,21 @@ import { codeAt, encodeMigration, groupDigits, readSetup, readSetups, secondsLef
 type Cipher = { iv: string; ct: string };
 /** A file's name, note, size and type are sealed together. */
 interface FileSealed { name: string; note: string; size: number; type: 'txt' | 'md' | 'other'; contains?: Contains }
+/** The default New action for a folder locked to one type. Any-folders are not listed (they keep the menu). SSH folders also offer Import in a split button. */
+const LOCKED_ACTIONS: Partial<Record<Contains, string>> = { password: 'newPassword', apikey: 'newApiKey', otp: 'newOtp', txt: 'newTxt', md: 'newMd', ssh: 'generateKey', software: 'newSoftware' };
+
 interface Row { id: string; parentId: string | null; kind: 'folder' | 'file'; metaIv: string; metaCt: string; createdAt: number; updatedAt: number; contains?: string | null; fileType?: string | null }
 interface Entry extends Row { name: string; note: string; size: number; type: FileSealed['type'] | 'folder'; ok: boolean; contains: Contains }
 interface Secret { title: string; username: string; password: string; notes: string }
 /** An authenticator item: the setup values, sealed with the same key as the rest of My Data. */
 interface OtpSecret extends OtpSettings { type: 'otp'; title: string; issuer: string; account: string; secret: string }
+/** A software key: the product, its licence key and an optional note, sealed with the same key as the rest of My Data. */
+interface SoftwareSecret { type: 'software'; title: string; licenceKey: string; notes: string }
 interface PwRow {
-  apiKey?: boolean; expiresOn?: string | null; itemType?: string; id: string; parentId: string | null; secret: Secret | null; otp: OtpSecret | null }
+  apiKey?: boolean; expiresOn?: string | null; itemType?: string; id: string; parentId: string | null; secret: Secret | null; otp: OtpSecret | null; software: SoftwareSecret | null }
 interface SshSealed { privateKey: string; notes: string }
 interface KeyRow { id: string; parentId: string | null; name: string; publicKey: string; iv: string; ct: string; sealed: SshSealed | null }
-type ItemKind = 'folder' | 'file' | 'password' | 'ssh' | 'otp';
+type ItemKind = 'folder' | 'file' | 'password' | 'ssh' | 'otp' | 'software';
 /** One line of the list. Folders and files are inside folders; passwords and SSH keys are listed in the home folder. */
 interface Item { kind: ItemKind; id: string; name: string; note: string; size: number; updatedAt: number; ok: boolean; badge: string; contains?: Contains; apiKey?: boolean; expiresOn?: string | null }
 interface Editor { isNew: boolean; id: string | null; parentId: string | null; type: 'txt' | 'md'; name: string; note: string; text: string; original: string; preview: boolean }
@@ -51,6 +56,8 @@ interface KeyView { row: KeyRow; notes: string; original: string }
 interface TreeNode { id: string; parentId: string | null; name: string; depth: number; contains: Contains }
 interface Destination { id: string | null; label: string; depth: number }
 interface OtpForm { paste: string; name: string; issuer: string; error: string; invalid: boolean }
+/** The software key dialog. id is null for a new key. original is the snapshot used to tell whether anything changed. */
+interface SwEdit { id: string | null; parentId: string | null; product: string; licenceKey: string; note: string; reveal: boolean; original: string }
 
 /** The name for an authenticator item with no name typed: "Issuer (account)", or whichever is there. */
 function defaultTitle(issuer: string, account: string): string {
@@ -127,10 +134,32 @@ async function decodeLocally(file: File): Promise<{ text: string | null; error: 
             <symbol id="i-md" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.6" d="M6 3h8l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z M14 3v4h4 M7.5 16.5v-6l2 2.5 2-2.5v6 M14.5 10.5v6 M13 15l1.5 1.5L16 15"/></symbol>
             <symbol id="i-key" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.6" d="M14.5 9.5a4 4 0 1 1-3.6 5.8L4 21v-2.5l1.5-1.5 2 0 0-2 2 0 1.6-1.6A4 4 0 0 1 14.5 9.5z M16.5 7.5h.01"/></symbol>
             <symbol id="i-otp" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8" fill="none" stroke="currentColor" stroke-width="1.6"/><path fill="none" stroke="currentColor" stroke-width="1.6" d="M12 13V8.5 M10 2.5h4"/></symbol>
+            <symbol id="i-licence" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path fill="none" stroke="currentColor" stroke-width="1.6" d="M7 10h10 M7 14h6"/></symbol>
             <symbol id="i-term" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path fill="none" stroke="currentColor" stroke-width="1.6" d="M7 9l3 3-3 3 M12.5 15.5H17"/></symbol>
           </svg>
           <div class="titlebar"><span class="title">{{ 'mydata.title' | t }}</span></div>
           <div class="toolbar" role="toolbar" [attr.aria-label]="'mydata.title' | t">
+            @if (lockedThing(); as lt) {
+              <div class="locked-bar">
+                @if (canSplit(lt.contains)) {
+                  <div class="menu-wrap">
+                    <div class="split">
+                      <button type="button" class="primary" (click)="menuAction(lt.action)">{{ 'mydata.newThing' | t: { thing: thingName(lt.contains) } }}</button>
+                      <button type="button" class="primary" [attr.aria-expanded]="splitMenu()" [attr.aria-label]="'mydata.moreNewOptions' | t" (click)="splitMenu.set(!splitMenu())">&#9662;</button>
+                    </div>
+                    @if (splitMenu()) {
+                      <div class="menu" role="menu">
+                        @if (lt.contains === 'ssh') { <button type="button" role="menuitem" (click)="menuAction('importKey')">{{ 'mydata.importKey' | t }}</button> }
+                        @if (canUpload()) { <label class="menu-item">{{ 'mydata.upload' | t }}<input type="file" hidden (change)="upload($event); splitMenu.set(false)"></label> }
+                      </div>
+                    }
+                  </div>
+                } @else {
+                  <button type="button" class="primary" (click)="menuAction(lt.action)">{{ 'mydata.newThing' | t: { thing: thingName(lt.contains) } }}</button>
+                }
+                @if (fitsHere({ kind: 'folder' })) { <button type="button" class="secondary" (click)="menuAction('newFolder')">{{ 'mydata.newFolder' | t }}</button> }
+              </div>
+            } @else {
             <div class="menu-wrap">
               <button type="button" class="primary" [attr.aria-expanded]="newMenu()" (click)="toggleMenu('new')">{{ 'mydata.new' | t }}</button>
               @if (newMenu()) {
@@ -141,12 +170,14 @@ async function decodeLocally(file: File): Promise<{ text: string | null; error: 
                   @if (fitsHere({ kind: 'password' })) { <button type="button" role="menuitem" (click)="menuAction('newPassword')">{{ 'mydata.newPassword' | t }}</button> }
                   @if (fitsHere({ kind: 'apikey' })) { <button type="button" role="menuitem" (click)="menuAction('newApiKey')">{{ 'mydata.newApiKey' | t }}</button> }
                   @if (fitsHere({ kind: 'otp' })) { <button type="button" role="menuitem" (click)="menuAction('newOtp')">{{ 'mydata.newOtp' | t }}</button> }
+                  @if (fitsHere({ kind: 'software' })) { <button type="button" role="menuitem" (click)="menuAction('newSoftware')">{{ 'mydata.newSoftware' | t }}</button> }
                   @if (fitsHere({ kind: 'ssh' })) { <button type="button" role="menuitem" (click)="menuAction('generateKey')">{{ 'mydata.generateKey' | t }}</button> }
                   @if (fitsHere({ kind: 'ssh' })) { <button type="button" role="menuitem" (click)="menuAction('importKey')">{{ 'mydata.importKey' | t }}</button> }
                   <label class="menu-item">{{ 'mydata.upload' | t }}<input type="file" hidden (change)="upload($event); newMenu.set(false)"></label>
                 </div>
               }
             </div>
+            }
             <button type="button" class="phone-only" [attr.aria-expanded]="moreMenu()" (click)="toggleMenu('more')">{{ 'mydata.more' | t }}</button>
             @if (moreMenu()) {
               <div class="menu more" role="menu">
@@ -314,6 +345,16 @@ async function decodeLocally(file: File): Promise<{ text: string | null; error: 
                 }
                 @if (s.kind === 'password' && s.ok) {
                   <p><button type="button" class="secondary" (click)="copyUsername(s)">{{ 'vault.copyUsername' | t }}</button></p>
+                }
+                @if (softwareOf(s); as sw) {
+                  @if (sw.notes) {
+                    <div class="note-box"><strong>{{ 'mydata.noteHeading' | t }}</strong><p>{{ sw.notes }}</p></div>
+                  }
+                  <dl>
+                    <dt>{{ 'vault.softwareLicenceKey' | t }}</dt>
+                    <dd><span class="mono">{{ softwareRevealed() ? sw.licenceKey : '•••••' }}</span></dd>
+                  </dl>
+                  <p><button type="button" class="secondary" [attr.aria-pressed]="softwareRevealed()" (click)="toggleSoftwareReveal()">{{ (softwareRevealed() ? 'vault.hide' : 'vault.show') | t }}</button></p>
                 }
                 <dl>
                   <dt>{{ 'mydata.kind' | t }}</dt><dd>{{ s.badge }}</dd>
@@ -489,6 +530,22 @@ async function decodeLocally(file: File): Promise<{ text: string | null; error: 
             <p class="row">
               <button type="submit" [disabled]="busy()">{{ 'common.save' | t }}</button>
               <button type="button" class="secondary" (click)="closeGuarded(pwDirty(), closePassword)">{{ 'common.cancel' | t }}</button>
+            </p>
+          </form>
+        </div>
+      }
+
+      @if (swEdit(); as sw) {
+        <div class="backdrop" (click)="closeGuarded(swDirty(), closeSoftware)">
+          <form class="dialog" role="dialog" aria-modal="true" [attr.aria-label]="(sw.id ? 'vault.editSoftware' : 'vault.newSoftware') | t" (click)="$event.stopPropagation()" (submit)="saveSoftware($event)">
+            <h2>{{ (sw.id ? 'vault.editSoftware' : 'vault.newSoftware') | t }}</h2>
+            <label>{{ 'vault.softwareProduct' | t }} <input name="product" required maxlength="200" [value]="sw.product" (input)="swField('product', val($event))"></label>
+            <label>{{ 'vault.softwareLicenceKey' | t }} <input name="licenceKey" required maxlength="1000" autocomplete="off" spellcheck="false" [type]="sw.reveal ? 'text' : 'password'" [value]="sw.licenceKey" (input)="swField('licenceKey', val($event))"></label>
+            <p class="row"><button type="button" class="secondary" (click)="toggleSwReveal()">{{ (sw.reveal ? 'vault.hide' : 'vault.show') | t }}</button></p>
+            <label>{{ 'vault.softwareNote' | t }} <textarea name="note" rows="2" maxlength="2000" [value]="sw.note" (input)="swField('note', val($event))"></textarea></label>
+            <p class="row">
+              <button type="submit" [disabled]="busy()">{{ 'common.save' | t }}</button>
+              <button type="button" class="secondary" (click)="closeGuarded(swDirty(), closeSoftware)">{{ 'common.cancel' | t }}</button>
             </p>
           </form>
         </div>
@@ -754,7 +811,7 @@ async function decodeLocally(file: File): Promise<{ text: string | null; error: 
     .details-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
     .statusbar { border-top: 1px solid var(--line); padding: 6px 12px; color: var(--mute); font-size: 14px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; border-radius: 0 0 12px 12px; }
     .dialog-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; padding: 12px; z-index: 10; }
-    .dialog { background: var(--win); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; width: min(560px, 100%); max-height: 94vh; overflow: auto; padding: 16px; display: grid; gap: .6rem; }
+    .dialog { background: var(--win); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; width: min(560px, 100%); box-sizing: border-box; max-height: 94vh; overflow: auto; padding: 16px; display: grid; gap: .6rem; }
     .dialog.wide { width: min(980px, 100%); }
     .md-split { display: grid; grid-template-columns: 1fr; gap: .75rem; }
     .md-split textarea { min-height: 40vh; font-family: ui-monospace, monospace; }
@@ -844,6 +901,8 @@ export class MyDataPage implements OnInit, OnDestroy {
 
   readonly editor = signal<Editor | null>(null);
   readonly pwEdit = signal<PwEdit | null>(null);
+  readonly swEdit = signal<SwEdit | null>(null);
+  readonly softwareRevealed = signal(false);
   readonly keyForm = signal<KeyForm | null>(null);
   readonly keyView = signal<KeyView | null>(null);
   /** Set while a discard question is open: the close action to run if the user discards. */
@@ -871,6 +930,8 @@ export class MyDataPage implements OnInit, OnDestroy {
   readonly otpAnnounce = signal('');
   readonly renaming = signal<Entry | null>(null);
   readonly newMenu = signal(false);
+  /** The arrow part of the SSH folder's split New button. */
+  readonly splitMenu = signal(false);
   readonly moreMenu = signal(false);
   /** On a phone the details panel opens full screen from More, so the note can still be read. */
   readonly detailsSheet = signal(false);
@@ -936,6 +997,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     if (i.kind === 'password') return [t('mydata.reasonDownloadPassword', { name: i.name || t('mydata.unreadable') })];
     if (i.kind === 'ssh') return [t('mydata.reasonDownloadSsh', { name: i.name })];
     if (i.kind === 'otp') return [t('mydata.reasonDownloadOtp', { name: i.name })];
+    if (i.kind === 'software') return [t('mydata.reasonDownloadSoftware', { name: i.name })];
     return i.ok ? [] : [t('mydata.reasonDownloadUnreadable')];
   }));
   readonly copyReasons = computed<string[]>(() => (this.checkedItems().some((i) => !i.ok) ? [t('mydata.reasonCopyUnreadable')] : []));
@@ -963,6 +1025,11 @@ export class MyDataPage implements OnInit, OnDestroy {
       if (p.parentId !== here) continue;
       if (p.otp) {
         out.push({ kind: 'otp', id: p.id, name: p.otp.title, note: '', size: 0, updatedAt: 0, ok: true, badge: 'OTP' });
+        continue;
+      }
+      if (p.software) {
+        // The name filter reads the product name only. The licence key is never shown in the list.
+        out.push({ kind: 'software', id: p.id, name: p.software.title, note: '', size: 0, updatedAt: 0, ok: true, badge: 'KEY' });
         continue;
       }
       out.push({ kind: 'password', id: p.id, name: p.secret?.title ?? '', note: '', size: 0, updatedAt: 0, ok: p.secret !== null, badge: p.apiKey ? 'API' : p.secret ? 'PWD' : '?', apiKey: !!p.apiKey, expiresOn: p.expiresOn ?? null });
@@ -1175,11 +1242,12 @@ export class MyDataPage implements OnInit, OnDestroy {
       for (const item of data.vaultEntries.items) {
         const parentId = item.parentId ?? null;
         try {
-          const value = JSON.parse(await decryptText(key, item.iv, item.ct)) as Secret | OtpSecret;
-          if ((value as OtpSecret).type === 'otp') out.push({ id: item.id, parentId, secret: null, otp: value as OtpSecret, apiKey: item.apiKey, expiresOn: item.expiresOn, itemType: item.itemType });
-          else out.push({ id: item.id, parentId, secret: value as Secret, otp: null, apiKey: item.apiKey, expiresOn: item.expiresOn, itemType: item.itemType });
+          const value = JSON.parse(await decryptText(key, item.iv, item.ct)) as Secret | OtpSecret | SoftwareSecret;
+          if ((value as OtpSecret).type === 'otp') out.push({ id: item.id, parentId, secret: null, otp: value as OtpSecret, software: null, apiKey: item.apiKey, expiresOn: item.expiresOn, itemType: item.itemType });
+          else if ((value as SoftwareSecret).type === 'software') out.push({ id: item.id, parentId, secret: null, otp: null, software: value as SoftwareSecret, apiKey: item.apiKey, expiresOn: item.expiresOn, itemType: item.itemType });
+          else out.push({ id: item.id, parentId, secret: value as Secret, otp: null, software: null, apiKey: item.apiKey, expiresOn: item.expiresOn, itemType: item.itemType });
         } catch {
-          out.push({ id: item.id, parentId, secret: null, otp: null });
+          out.push({ id: item.id, parentId, secret: null, otp: null, software: null });
         }
       }
       if (offset + PAGE >= data.vaultEntries.total) break;
@@ -1221,8 +1289,8 @@ export class MyDataPage implements OnInit, OnDestroy {
       }
     }
     for (const p of this.passwords()) {
-      if (!p.itemType || (p.secret === null && p.otp === null)) continue;
-      const wanted = p.otp ? 'otp' : p.apiKey ? 'apikey' : 'password';
+      if (!p.itemType || (p.secret === null && p.otp === null && p.software === null)) continue;
+      const wanted = p.software ? 'software' : p.otp ? 'otp' : p.apiKey ? 'apikey' : 'password';
       if (p.itemType !== wanted) await declare('vault', p.id, wanted);
     }
   }
@@ -1291,6 +1359,28 @@ export class MyDataPage implements OnInit, OnDestroy {
   }
 
   /** Whether the current folder may take this kind of item. Used to hide menu entries it would refuse. */
+  /** In a folder locked to one type, the New action for that type. Null for an any-folder (it keeps the menu). */
+  lockedThing(): { contains: Contains; action: string } | null {
+    const contains = this.containsOf(this.currentParent());
+    const action = LOCKED_ACTIONS[contains];
+    return action ? { contains, action } : null;
+  }
+
+  thingName(contains: Contains): string {
+    return t('mydata.thing.' + contains);
+  }
+
+  /** Folders with more than one New action (SSH keys, and files that can be uploaded) get a split button. */
+  canSplit(contains: Contains): boolean {
+    return contains === 'ssh' || contains === 'txt' || contains === 'md';
+  }
+
+  /** Files can be uploaded into text and Markdown folders only. */
+  canUpload(): boolean {
+    const contains = this.containsOf(this.currentParent());
+    return contains === 'txt' || contains === 'md';
+  }
+
   fitsHere(what: Placed): boolean {
     return placedFits(this.containsOf(this.currentParent()), what);
   }
@@ -1305,6 +1395,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     if (item.kind === 'password') return item.apiKey ? { kind: 'apikey' } : { kind: 'password' };
     if (item.kind === 'otp') return { kind: 'otp' };
     if (item.kind === 'ssh') return { kind: 'ssh' };
+    if (item.kind === 'software') return { kind: 'software' };
     return { kind: 'file', type: item.badge === 'MD' ? 'md' : item.badge === 'TXT' ? 'txt' : 'other' };
   }
 
@@ -1327,6 +1418,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     if (it.kind === 'folder') return 'i-folder';
     if (it.kind === 'password') return 'i-key';
     if (it.kind === 'otp') return 'i-otp';
+    if (it.kind === 'software') return 'i-licence';
     if (it.kind === 'ssh') return 'i-term';
     if (!it.ok) return 'i-file';
     return it.badge === 'MD' ? 'i-md' : it.badge === 'TXT' ? 'i-txt' : 'i-file';
@@ -1354,7 +1446,7 @@ export class MyDataPage implements OnInit, OnDestroy {
   kindLabel(item: Item): string {
     const names: Record<string, string> = {
       DIR: 'mydata.kindFolder', PWD: 'mydata.kindPassword', SSH: 'mydata.kindSsh', TXT: 'mydata.kindText',
-      MD: 'mydata.kindMarkdown', FILE: 'mydata.kindFile', OTP: 'mydata.kindOtp', API: 'mydata.kindApiKey',
+      MD: 'mydata.kindMarkdown', FILE: 'mydata.kindFile', OTP: 'mydata.kindOtp', API: 'mydata.kindApiKey', KEY: 'mydata.kindSoftware',
     };
     return names[item.badge] ? t(names[item.badge]) : '';
   }
@@ -1365,6 +1457,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     this.selected.set(item);
     this.noteRecent(item);
     this.stopOtp();
+    this.softwareRevealed.set(false);
     if (item.kind === 'otp') this.startOtp(item);
     if (typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches) {
       this.detailsSheet.set(true);
@@ -1430,6 +1523,7 @@ export class MyDataPage implements OnInit, OnDestroy {
       case 'newPassword': this.newPassword(); break;
       case 'newApiKey': this.newApiKey(); break;
       case 'newOtp': this.openOtpForm(); break;
+      case 'newSoftware': this.newSoftware(); break;
       case 'generateKey': this.newKey('generate'); break;
       case 'importKey': this.newKey('import'); break;
       case 'openSelected': this.openSelected(); break;
@@ -1529,6 +1623,9 @@ export class MyDataPage implements OnInit, OnDestroy {
       if (!e) return;
       if (e.type === 'other') await this.download(item);
       else await this.openText(e);
+    } else if (item.kind === 'software') {
+      const sw = this.softwareOf(item);
+      if (sw) this.swEdit.set({ id: item.id, parentId: null, product: sw.title, licenceKey: sw.licenceKey, note: sw.notes, reveal: false, original: this.swSnap(sw.title, sw.licenceKey, sw.notes) });
     } else if (item.kind === 'password') {
       const p = this.passwords().find((x) => x.id === item.id);
       if (p?.secret) {
@@ -1824,7 +1921,7 @@ export class MyDataPage implements OnInit, OnDestroy {
   /** Moves items to a folder (null is Home), one request each. */
   private async sendMoves(list: Item[], destId: string | null): Promise<void> {
     for (const item of list) {
-      const mutation = item.kind === 'password' || item.kind === 'otp' ? MOVE_VAULT_ENTRY : item.kind === 'ssh' ? MOVE_SSH_KEY : MOVE_MY_DATA_ITEM;
+      const mutation = item.kind === 'password' || item.kind === 'otp' || item.kind === 'software' ? MOVE_VAULT_ENTRY : item.kind === 'ssh' ? MOVE_SSH_KEY : MOVE_MY_DATA_ITEM;
       await this.api.request(mutation, { id: item.id, parentId: destId });
     }
   }
@@ -2033,7 +2130,7 @@ export class MyDataPage implements OnInit, OnDestroy {
     try {
       for (const item of list) {
         if (inside(item)) continue;
-        if (item.kind === 'password' || item.kind === 'otp') await this.api.request(DELETE_VAULT_ENTRY, { id: item.id });
+        if (item.kind === 'password' || item.kind === 'otp' || item.kind === 'software') await this.api.request(DELETE_VAULT_ENTRY, { id: item.id });
         else if (item.kind === 'ssh') await this.api.request(DELETE_SSH_KEY, { id: item.id });
         else await this.api.request(DELETE_MY_DATA_ITEM, { id: item.id });
       }
@@ -2085,6 +2182,9 @@ export class MyDataPage implements OnInit, OnDestroy {
     } else if (item.kind === 'otp') {
       const p = this.passwords().find((x) => x.id === item.id);
       if (p?.otp) await this.storePassword(key, { ...p.otp, title: named(p.otp.title, 200) }, parent);
+    } else if (item.kind === 'software') {
+      const p = this.passwords().find((x) => x.id === item.id);
+      if (p?.software) await this.storePassword(key, { ...p.software, title: named(p.software.title, 200) }, parent);
     } else {
       const k = this.keys().find((x) => x.id === item.id);
       if (k) await this.copyKey(key, k, parent, named(k.name, 120));
@@ -2092,7 +2192,7 @@ export class MyDataPage implements OnInit, OnDestroy {
   }
 
   private parentOf(item: Item): string | null {
-    if (item.kind === 'password' || item.kind === 'otp') return this.passwords().find((x) => x.id === item.id)?.parentId ?? null;
+    if (item.kind === 'password' || item.kind === 'otp' || item.kind === 'software') return this.passwords().find((x) => x.id === item.id)?.parentId ?? null;
     if (item.kind === 'ssh') return this.keys().find((x) => x.id === item.id)?.parentId ?? null;
     return this.entries().find((x) => x.id === item.id)?.parentId ?? null;
   }
@@ -2120,7 +2220,7 @@ export class MyDataPage implements OnInit, OnDestroy {
       else await this.copyFile(key, e, newId, e.name);
     }
     for (const p of this.passwords()) {
-      const value = p.otp ?? p.secret;
+      const value = p.otp ?? p.secret ?? p.software;
       if (p.parentId !== source.id || value === null) continue;
       if (--budget.left < 0) throw new Error(t('mydata.copyTooMany'));
       await this.storePassword(key, value, newId, { apiKey: p.apiKey, expiresOn: p.expiresOn });
@@ -2133,11 +2233,11 @@ export class MyDataPage implements OnInit, OnDestroy {
   }
 
   /** Seals a password or an authenticator item as one vault entry. */
-  private async storePassword(key: CryptoKey, value: Secret | OtpSecret, parent: string | null, meta: { apiKey?: boolean; expiresOn?: string | null } = {}): Promise<void> {
+  private async storePassword(key: CryptoKey, value: Secret | OtpSecret | SoftwareSecret, parent: string | null, meta: { apiKey?: boolean; expiresOn?: string | null } = {}): Promise<void> {
     const sealed = await encryptText(key, JSON.stringify(value));
     // Every save says what kind of entry it is. The hub refuses a folder that does not take that kind, and a save without a
     // kind would make it a plain password.
-    const itemType = (value as OtpSecret).type === 'otp' ? 'otp' : meta.apiKey ? 'apikey' : 'password';
+    const itemType = 'type' in value ? (value.type === 'otp' ? 'otp' : 'software') : meta.apiKey ? 'apikey' : 'password';
     await this.api.request(SAVE_VAULT_ENTRY, { parentId: parent, iv: sealed.iv, ct: sealed.ct, apiKey: !!meta.apiKey, expiresOn: meta.expiresOn ?? null, itemType });
   }
 
@@ -2550,6 +2650,81 @@ export class MyDataPage implements OnInit, OnDestroy {
     }
   }
 
+  // ---- Software keys -----------------------------------------------------
+
+  softwareOf(item: Item | null): SoftwareSecret | null {
+    if (!item || item.kind !== 'software') return null;
+    return this.passwords().find((x) => x.id === item.id)?.software ?? null;
+  }
+
+  toggleSoftwareReveal(): void {
+    this.softwareRevealed.update((v) => !v);
+  }
+
+  newSoftware(): void {
+    if (this.refuseIn(this.currentParent(), { kind: 'software' })) return;
+    this.swEdit.set({ id: null, parentId: this.currentParent(), product: '', licenceKey: '', note: '', reveal: false, original: '' });
+    this.message.set('');
+  }
+
+  /** The dialog's state as text, so a change to any field counts as unsaved. */
+  private swSnap(product: string, licenceKey: string, note: string): string {
+    return JSON.stringify([product, licenceKey, note]);
+  }
+
+  swDirty(): boolean {
+    const sw = this.swEdit();
+    if (!sw) return false;
+    const now = this.swSnap(sw.product, sw.licenceKey, sw.note);
+    return now !== sw.original && (sw.id !== null || now !== this.swSnap('', '', ''));
+  }
+
+  closeSoftware = (): void => {
+    this.swEdit.set(null);
+  };
+
+  swField(field: 'product' | 'licenceKey' | 'note', value: string): void {
+    const sw = this.swEdit();
+    if (sw) this.swEdit.set({ ...sw, [field]: value });
+  }
+
+  toggleSwReveal(): void {
+    const sw = this.swEdit();
+    if (sw) this.swEdit.set({ ...sw, reveal: !sw.reveal });
+  }
+
+  /** Seals the product, licence key and note as one software key. Both required fields are trimmed before the check. */
+  async saveSoftware(event: Event): Promise<void> {
+    event.preventDefault();
+    const key = this.key();
+    const sw = this.swEdit();
+    if (!key || !sw) return;
+    const product = sw.product.trim();
+    const licenceKey = sw.licenceKey.trim();
+    if (product === '') {
+      this.message.set(t('vault.softwareNeedsProduct'));
+      return;
+    }
+    if (licenceKey === '') {
+      this.message.set(t('vault.softwareNeedsKey'));
+      return;
+    }
+    if (!sw.id && this.refuseIn(this.currentParent(), { kind: 'software' })) return;
+    this.busy.set(true);
+    try {
+      const value = { type: 'software', title: product, licenceKey, notes: sw.note } satisfies SoftwareSecret;
+      const sealed = await encryptText(key, JSON.stringify(value));
+      await this.api.request(SAVE_VAULT_ENTRY, { id: sw.id || null, parentId: sw.id ? null : this.currentParent(), iv: sealed.iv, ct: sealed.ct, apiKey: false, expiresOn: null, itemType: 'software' });
+      this.swEdit.set(null);
+      this.message.set(t('vault.saved'));
+      await this.load();
+    } catch (error) {
+      this.message.set(messageFor(error));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
   // ---- SSH keys ----------------------------------------------------------
 
   newKey(mode: 'generate' | 'import'): void {
@@ -2705,7 +2880,7 @@ export class MyDataPage implements OnInit, OnDestroy {
       : item.ok ? t('mydata.confirmDelete', { name: item.name }) : t('mydata.confirmDeleteUnreadable');
     if (!confirm(question)) return;
     try {
-      if (item.kind === 'password' || item.kind === 'otp') await this.api.request(DELETE_VAULT_ENTRY, { id: item.id });
+      if (item.kind === 'password' || item.kind === 'otp' || item.kind === 'software') await this.api.request(DELETE_VAULT_ENTRY, { id: item.id });
       else if (item.kind === 'ssh') await this.api.request(DELETE_SSH_KEY, { id: item.id });
       else await this.api.request(DELETE_MY_DATA_ITEM, { id: item.id });
       this.keyView.set(null);
