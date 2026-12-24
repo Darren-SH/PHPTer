@@ -15,9 +15,13 @@ use PHPTer\SsoHub\Support\Lang;
  */
 final class ItemTypes
 {
-    /** What a folder takes. "any" is an ordinary folder. */
-    public const CONTAINS = ['any', 'password', 'apikey', 'otp', 'ssh', 'txt', 'md'];
-    public const VAULT_TYPES = ['password', 'apikey', 'otp'];
+    /**
+     * What a folder takes. "any" is an ordinary folder. "software" is a folder of software keys (a product name and a
+     * licence key), stored as vault entries with item_type "software".
+     */
+    public const CONTAINS = ['any', 'password', 'apikey', 'otp', 'ssh', 'txt', 'md', 'software'];
+    /** The types of a vault entry: a password, an API key, an OTP secret or a software key. */
+    public const VAULT_TYPES = ['password', 'apikey', 'otp', 'software'];
     public const FILE_TYPES = ['txt', 'md', 'other'];
 
     /**
